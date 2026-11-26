@@ -73,7 +73,7 @@ export { render } from './render/render.js';
  * that takes a bitmap, an image to share, a PDF of page images, a thumbnail.
  */
 export { renderToCanvas, drawPage, pageImageSources, loadImage, CANVAS_DEFAULTS } from './render/canvas.js';
-export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render/pdf.js';
+export { reportToPDF, reportToVectorPDF, drawingToVectorPDF, canvasImage, PDF_SCALE } from './render/pdf.js';
 
 /**
  * The viewer: paging, zoom, search, print, PDF, CSV and Excel over a page list.

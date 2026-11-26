@@ -212,7 +212,11 @@ Courier, and lines, boxes and pictures are drawn as on the page. What those
 fonts can't show, such as the ₹ sign or a Tamil or Malayalam word, is drawn by
 the browser and placed in the line as a small picture, once per document. A
 line in a web font becomes a picture as a whole. From code, call
-`reportToVectorPDF(pages)`.
+`reportToVectorPDF(pages)`. For pages that aren't one built page each, such as
+labels laid out on a sticker sheet, call
+`drawingToVectorPDF({ width, height, pageCount, draw(ctx, n) })` and draw each
+page with `drawPage`, moving and sizing it with `ctx.translate` and
+`ctx.scale`.
 
 The toolbar's Print button (and ctrl+P) opens the browser's print dialog. In
 Chrome, Edge and other Chromium browsers on a computer, it hands the dialog

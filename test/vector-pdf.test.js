@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PdfDocument, STANDARD_FONTS } from '../src/engine/pdf-document.js';
 import { PdfContext, winAnsi, parseColor, splitRuns } from '../src/render/pdf-context.js';
-import { reportToVectorPDF } from '../src/render/pdf.js';
+import { reportToVectorPDF, drawingToVectorPDF } from '../src/render/pdf.js';
 import { drawPage } from '../src/render/canvas.js';
 import { buildPages } from '../src/engine/index.js';
 import { layout, text, line, box, image, table, band, rows } from './helpers/layout.js';
@@ -375,6 +375,78 @@ describe('reportToVectorPDF', () => {
 
     it('is on the package entry', () => {
         expect(typeof entry.reportToVectorPDF).toBe('function');
+    });
+});
+
+
+describe('drawingToVectorPDF', () => {
+    it('moves and sizes what is drawn, and restore puts it back', () => {
+        const doc = new PdfDocument();
+        const ctx = new PdfContext(doc, { width: 100, height: 200 });
+
+        ctx.save();
+        ctx.translate(10, 20);
+        ctx.scale(0.5, 0.5);
+        ctx.fillRect(0, 0, 4, 4);
+        ctx.restore();
+        ctx.translate(0, 0);
+        ctx.scale(1);
+
+        expect(ctx.content().split('\n').slice(1, 5)).toEqual(['q', '1 0 0 1 10 20 cm', '0.5 0 0 0.5 0 0 cm', expect.stringContaining('0 0 4 4 re')]);
+        expect(ctx.content()).toMatch(/Q$/);
+    });
+
+    it('lays several built pages on one sheet, as text', async () => {
+        const label = report([band('detail', [text('name', { value: 'Sticker', w: 100 })], { height: 40 })]);
+
+        const pdf = await drawingToVectorPDF({
+            width: 794, height: 1123, pageCount: 2,
+            draw(ctx) {
+                for (const [x, y] of [[0, 0], [300, 0], [0, 200]]) {
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.scale(0.8, 0.8);
+                    drawPage(ctx, label, 0, { images: new Map() });
+                    ctx.restore();
+                }
+            }
+        }, { title: 'Sheet' });
+
+        const pages = await pageContents(pdf);
+        expect(pages).toHaveLength(2);
+        expect(pages[0].match(/\(Sticker\) Tj/g)).toHaveLength(3);
+        expect(pages[0]).toContain('1 0 0 1 300 0 cm');
+        expect(ascii(pdf)).toContain('/Title (Sheet)');
+    });
+
+    it('embeds a picture it meets while drawing, once for every page', async () => {
+        vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+        const picture = { width: 4, height: 2 };
+        const onProgress = vi.fn();
+
+        const pdf = await drawingToVectorPDF({
+            width: 100, height: 100, pageCount: 3,
+            draw(ctx) { ctx.drawImage(picture, 0, 0, 40, 20); }
+        }, { onProgress });
+
+        const pages = await pageContents(pdf);
+        expect(ascii(pdf).match(/\/ColorSpace \/DeviceRGB/g)).toHaveLength(1);
+        for (const page of pages) expect(page).toMatch(/\/Im1 Do/);
+        expect(onProgress).toHaveBeenLastCalledWith(3, 3);
+    });
+
+    it('leaves out a picture it cannot embed, without trying it on every page', async () => {
+        const broken = { width: 0, height: 0 };
+        const pdf = await drawingToVectorPDF({ width: 100, height: 100, pageCount: 2, draw(ctx) { ctx.drawImage(broken, 0, 0); } });
+        expect(ascii(pdf)).not.toContain('/Subtype /Image');
+    });
+
+    it('refuses something it cannot draw', async () => {
+        await expect(drawingToVectorPDF({ width: 10, height: 10 })).rejects.toThrow(TypeError);
+    });
+
+    it('is on the package entry', () => {
+        expect(typeof entry.drawingToVectorPDF).toBe('function');
     });
 });
 
