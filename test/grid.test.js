@@ -521,3 +521,38 @@ describe('the handle', () => {
         expect(() => { grid.destroy(); grid.refresh(); grid.setData([]); grid.scrollToRow(3); }).not.toThrow();
     });
 });
+
+
+describe('group lines read formulas and hide items, as the printed report does (issue #10)', () => {
+    it('fills a formula, a row field, and leaves out an item its group hides', async () => {
+        const { createGrid } = await import('../src/grid/grid.js');
+        document.body.innerHTML = '<div id="g" style="height:300px"></div>';
+
+        const layout = {
+            version: 1, name: 'g', dataset: 'items',
+            page: { width: 794, height: 1123, margin: { top: 40, right: 40, bottom: 40, left: 40 } },
+            bands: [{
+                type: 'detail', items: [{
+                    id: 'tbl', type: 'table', x: 0, y: 0, w: 714, rowHeight: 28,
+                    columns: [{ field: 'region', label: 'Region', width: 300 }, { field: 'price', label: 'Price', width: 414 }],
+                    grouping: [{
+                        by: 'region',
+                        header: { height: 24, items: [
+                            { id: 'h', type: 'text', x: 0, y: 0, w: 300, h: 20, value: '{row.region}: {= if(sum(price) > 100, "big", "small") }' },
+                            { id: 'star', type: 'text', x: 400, y: 0, w: 100, h: 20, value: 'TOP', visibleWhen: 'sum(price) > 100' }
+                        ] }
+                    }]
+                }]
+            }]
+        };
+        const data = { items: [{ region: 'N', price: 90 }, { region: 'N', price: 20 }, { region: 'S', price: 5 }] };
+
+        const grid = createGrid('#g', layout, data);
+        const text = document.getElementById('g').textContent;
+
+        expect(text).toContain('N: big');
+        expect(text).toContain('S: small');
+        expect(text.match(/TOP/g)).toHaveLength(1);
+        grid.destroy();
+    });
+});

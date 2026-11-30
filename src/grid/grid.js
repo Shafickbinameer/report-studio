@@ -36,7 +36,7 @@ import { effectiveFormat, formatValue, percentFormat } from '../engine/format.js
 import { cellHighlight, highlightFor } from '../engine/highlight.js';
 import { columnWidths } from '../engine/measure.js';
 import { columnLabel } from '../engine/rows.js';
-import { PLACEHOLDER, soleKey } from '../engine/resolve.js';
+import { PLACEHOLDER, soleKey, PAGE_TOTALS } from '../engine/resolve.js';
 import { ReportError } from '../engine/validate.js';
 
 
@@ -685,7 +685,8 @@ function groupLineOf(segment, model) {
     const sample = leaf.rows?.[0] ?? null;
     const background = typeof band?.background === 'string' ? band.background : null;
 
-    const texts = textItems(band);
+    /** what this group's `visibleWhen`s turned down, as group.js found */
+    const texts = textItems(band).filter(item => !node?.hidden?.includes(item.id));
 
     if (texts.length > 0) {
         return {
@@ -733,6 +734,19 @@ function groupText(item, node, sample, model) {
 
     const text = String(item.value ?? '').replace(PLACEHOLDER, (match, inner) => {
         const key = inner.trim();
+
+        /** a formula, worked out for this group by group.js */
+        if (key.startsWith('=')) {
+            const value = node?.formulas?.[key] ?? null;
+            if (sole === key) shown.raw = value;
+            if (value == null) return '';
+            if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+            return formatValue(value, format);
+        }
+
+        /** page totals, like page numbers, mean nothing on a screen with no pages */
+        if (PAGE_TOTALS.test(key)) return '';
+
         const expr = key.match(/^(\w+)\((.*)\)$/);
 
         if (expr) {
@@ -752,9 +766,11 @@ function groupText(item, node, sample, model) {
 
         if (key === 'page' || key === 'totalPages') return '';
 
+        /** {row.region} is the group's row said in so many words */
+        const field = key.startsWith('row.') ? key.slice(4) : key;
         const value = key === 'today'
             ? new Date().toISOString().slice(0, 10)
-            : lookup(sample, key) ?? lookup(model.root, key);
+            : lookup(sample, field) ?? lookup(model.root, key);
 
         if (sole === key) shown.raw = value;
         return value == null ? '' : formatValue(value, format);
