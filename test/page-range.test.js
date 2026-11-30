@@ -146,13 +146,14 @@ describe('pageIndexes', () => {
         expect(pageIndexes(report, '2-3')).toEqual([1, 2]);
     });
 
-    it('keeps an array in the order it was given', () => {
-        expect(pageIndexes(report, [4, 1, 1])).toEqual([3, 0, 0]);
+    /** an array counts from 0, as report.pages does and as 1.4.0 did */
+    it('keeps an array of indexes in the order it was given', () => {
+        expect(pageIndexes(report, [3, 0, 0])).toEqual([3, 0, 0]);
     });
 
-    it('refuses a page that is not there, counted from 1', () => {
-        expect(() => pageIndexes(report, [0])).toThrow(RangeError);
-        expect(() => pageIndexes(report, [5])).toThrow(/pages 1 to 4/);
+    it('refuses an index that is not there, counted from 0', () => {
+        expect(() => pageIndexes(report, [-1])).toThrow(RangeError);
+        expect(() => pageIndexes(report, [4])).toThrow(/pages are 0 to 3/);
         expect(() => pageIndexes(report, [1.5])).toThrow(RangeError);
         expect(() => pageIndexes(report, 3)).toThrow(TypeError);
     });
@@ -222,7 +223,7 @@ describe('reportToVectorPDF with pages, progress and a signal', () => {
         const report = longReport();
         const total = report.pages.length;
 
-        const pdf = await reportToVectorPDF(report, { pages: [3] });
+        const pdf = await reportToVectorPDF(report, { pages: [2] });
         const drawn = (await contents(pdf)).join('\n');
 
         expect(pdfPages(pdf)).toBe(1);
@@ -287,7 +288,7 @@ describe('reportToPDF with pages, progress and a signal', () => {
         const report = longReport();
         const seen = [];
 
-        const pdf = await reportToPDF(report, { pages: [3, 1], scale: 0.1, onProgress: p => seen.push(p) });
+        const pdf = await reportToPDF(report, { pages: [2, 0], scale: 0.1, onProgress: p => seen.push(p) });
 
         expect(pdfPages(pdf)).toBe(2);
         expect(seen).toEqual([{ done: 1, total: 2, phase: 'pages' }, { done: 2, total: 2, phase: 'pages' }]);

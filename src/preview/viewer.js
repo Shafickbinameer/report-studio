@@ -364,12 +364,12 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
      * first rather than last, because the last page is the one that must not
      * ask the printer for a sheet after it.
      *
-     * @param {number[]} [pages] page numbers, 1-based, in print order; all by default
+     * @param {number[]} [pages] page indexes, 0-based, in print order; all by default
      */
     function drawAll(pages) {
         if (!current) return;
 
-        const numbers = pages ?? Array.from({ length: total }, (_, n) => n + 1);
+        const numbers = pages ?? Array.from({ length: total }, (_, n) => n);
         const key = numbers.join(',');
 
         if (drawn) {
@@ -377,7 +377,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
             dropAll();
         }
 
-        const here = index + 1;
+        const here = index;
         let kept = false;
 
         const holder = doc.createElement('div');
@@ -387,7 +387,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
                 return '<i data-print-here></i>';
             }
 
-            return renderPage(paginated.pages[n - 1], paginated.page);
+            return renderPage(paginated.pages[n], paginated.page);
         }).join('');
         swapImages(holder, loadImage);
 
@@ -403,7 +403,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
         stack.replaceChildren(...holder.children);
 
         drawn = [];
-        printed.forEach((page, n) => { drawn[numbers[n] - 1] ??= page; });
+        printed.forEach((page, n) => { drawn[numbers[n]] ??= page; });
         drawnKey = key;
     }
 
@@ -606,7 +606,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
      * Should the writer fail, the print dialog is still a way to a PDF.
      *
      * @param {object} [options]
-     * @param {number[]|string} [options.pages] which pages, numbered as printed; all by default
+     * @param {number[]|string} [options.pages] which pages: indexes from 0, or a range of printed page numbers; all by default
      * @param {AbortSignal} [options.signal] cancels the writing between pages
      * @param {(progress: object) => void} [options.onProgress] told after each page
      * @returns {boolean} true: a file is on its way
@@ -633,7 +633,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
     }
 
     /**
-     * `pages` as the viewer keeps it: page numbers, 1-based, in order - or
+     * `pages` as the viewer keeps it: page indexes, 0-based, in order - or
      * undefined for every page, which is also what a choice of every page in
      * order comes to, so that one PDF serves both.
      *
@@ -643,8 +643,8 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
     function chosenPages(pages) {
         if (pages === undefined || pages === null) return undefined;
 
-        const numbers = pageIndexes(paginated, pages).map(n => n + 1);
-        const everything = numbers.length === total && numbers.every((n, i) => n === i + 1);
+        const numbers = pageIndexes(paginated, pages);
+        const everything = numbers.length === total && numbers.every((n, i) => n === i);
 
         return everything ? undefined : numbers;
     }
@@ -757,7 +757,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
      * first (openPrintDialog), and then come here.
      *
      * @param {object} [options]
-     * @param {number[]|string} [options.pages] which pages, numbered as printed; all by default
+     * @param {number[]|string} [options.pages] which pages: indexes from 0, or a range of printed page numbers; all by default
      * @param {AbortSignal} [options.signal] cancels writing the PDF between pages
      * @param {(progress: object) => void} [options.onProgress] told after each page of the PDF
      * @returns {Promise<void>} settles once the print dialog has been asked for;
@@ -845,7 +845,7 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
      *
      * Search highlights are cleared first so they do not end up on paper.
      *
-     * @param {number[]} [pages] page numbers, 1-based; all by default
+     * @param {number[]} [pages] page indexes, 0-based; all by default
      */
     function printPage(pages) {
         if (destroyed) return Promise.resolve();
@@ -1048,14 +1048,14 @@ export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
      *   undefined is every page
      */
     function picked() {
-        if (pick.current?.checked) return { pages: [index + 1] };
+        if (pick.current?.checked) return { pages: [index] };
         if (!pick.range?.checked) return {};
 
         const typed = pick.rangeText.value.trim();
         if (typed === '') return { empty: true };
 
         try {
-            return { pages: parsePageRange(typed, total) };
+            return { pages: parsePageRange(typed, total).map(n => n - 1) };
         } catch (error) {
             return { error: error.message };
         }

@@ -28,8 +28,8 @@ const order = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFoot
 /**
  * The whole report's markup: every page, in a stack.
  *
- * `pages` picks some of them - page numbers as printed, or a range such as
- * "1-3, 5" - for printing a few pages through the browser. Each page keeps its
+ * `pages` picks some of them - indexes into json.pages from 0, or a range of
+ * printed page numbers such as "1-3, 5" - for printing a few pages through the browser. Each page keeps its
  * own number, because the engine wrote it into the page when it built it.
  *
  * It is synchronous and quick, so it takes no onProgress or signal; the

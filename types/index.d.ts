@@ -357,9 +357,10 @@ export function pdfImage(image: PdfImage): Promise<
 /* ---------------------------------------------------------------- render */
 
 /**
- * Which pages to draw: page numbers as printed (1 is the first), drawn in the
- * order given, or a range as a person types it - "1-3, 5, 8-", "all" - drawn in
- * page order. A page keeps the number the engine printed on it.
+ * Which pages to draw: indexes into the report's `pages` array (0 is the
+ * first, as in 1.4.0), drawn in the order given, or a range of printed page
+ * numbers as a person types it - "1-3, 5, 8-", "all" - drawn in page order. A
+ * page keeps the number the engine printed on it.
  */
 export type PageSelection = number[] | string;
 

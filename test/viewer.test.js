@@ -1273,11 +1273,13 @@ describe('viewer - choosing the pages to print', () => {
         let atPrint;
         window.print = vi.fn(() => { atPrint = pagesInDocument().filter(p => !p.classList.contains('is-print-skip')); });
 
-        await viewer.print({ pages: [2] });
+        /** an array counts from 0, so [1] is the second page, which the stack calls page-2 */
+        await viewer.print({ pages: [1] });
         expect(atPrint.map(p => p.id)).toEqual(['page-2']);
 
         await expect(viewer.print({ pages: '99' })).rejects.toThrow(RangeError);
-        expect(() => viewer.downloadPDF({ pages: [0] })).toThrow(RangeError);
+        expect(() => viewer.downloadPDF({ pages: [viewer.pageCount] })).toThrow(RangeError);
+        expect(() => viewer.downloadPDF({ pages: [-1] })).toThrow(RangeError);
     });
 
     it('downloads a PDF of the chosen pages from Export, showing how far it has got', async () => {

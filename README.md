@@ -343,7 +343,7 @@ button that stops it. Each page keeps the number it was built with, so page 5
 printed alone still says "Page 5 of 12".
 
 From code, `viewer.print({ pages: '2-4' })` and
-`viewer.downloadPDF({ pages: [1, 3] })` skip the question, and
+`viewer.downloadPDF({ pages: [0, 2] })` skip the question, and
 `viewer.openPrintDialog('print' | 'pdf')` asks it.
 
 For CSV, the viewer's export writes every table in the order they print. From
@@ -379,7 +379,8 @@ sheet out, or `{ styled: false }` for plain data with bold headers.
 ### Printing some pages
 
 `reportToVectorPDF`, `reportToPDF`, `renderToCanvas` and `render` take a
-`pages` option: page numbers as printed (1 is the first), or a range string.
+`pages` option: a range string of page numbers as printed (1 is the first), or
+an array of indexes into `built.pages` (0 is the first).
 The async ones also take `onProgress` and `signal`:
 
 ```js
@@ -388,7 +389,7 @@ import { reportToVectorPDF, parsePageRange } from 'report-studio';
 const controller = new AbortController();
 
 const pdf = await reportToVectorPDF(built, {
-    pages: '1-3, 5',                       // or [1, 2, 3, 5]
+    pages: '1-3, 5',                       // or [0, 1, 2, 4]
     onProgress: ({ done, total }) => console.log(`${done} of ${total}`),
     signal: controller.signal              // controller.abort() stops it between pages
 });
@@ -404,8 +405,8 @@ parsePageRange('12', 10);                  // RangeError: "12" is past the last 
 * `renderToCanvas` with `pages` resolves to an array of canvases, one a page.
 * `render()` is synchronous, so it takes `pages` but not `onProgress` or
   `signal`.
-* In 1.4, `pages` on `reportToPDF` and `reportToVectorPDF` took 0-based
-  indexes. It now takes page numbers from 1, so `[1]` is the first page.
+* An array counts from 0, as it did in 1.4, so `[0]` is the first page. A
+  string counts the way a person reads the pages, so `'1'` is the first page.
 
 ### Grouping
 

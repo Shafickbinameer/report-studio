@@ -27,8 +27,9 @@ export const PDF_SCALE = 2;
  * @param {object} [options]
  * @param {number} [options.scale] device pixels per page pixel; 300 / 96 for 300 dpi
  * @param {string} [options.title]
- * @param {number[]|string} [options.pages] which pages, numbered as printed
- *   (1-based) or a range such as "1-3, 5"; all of them by default. See pages.js
+ * @param {number[]|string} [options.pages] which pages, as indexes into
+ *   report.pages (0-based) or a range of printed page numbers such as "1-3, 5";
+ *   all of them by default. See pages.js
  * @param {object} [options.theme] as renderToCanvas takes it
  * @param {(src: string) => Promise<CanvasImageSource|null>} [options.loadImage]
  * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
@@ -104,8 +105,9 @@ const MAX_PICTURE = 2400;
  * @param {object} report a buildPages result
  * @param {object} [options]
  * @param {string} [options.title]
- * @param {number[]|string} [options.pages] which pages, numbered as printed
- *   (1-based) or a range such as "1-3, 5"; all of them by default. See pages.js
+ * @param {number[]|string} [options.pages] which pages, as indexes into
+ *   report.pages (0-based) or a range of printed page numbers such as "1-3, 5";
+ *   all of them by default. See pages.js
  * @param {object} [options.theme] as renderToCanvas takes it
  * @param {(src: string) => Promise<CanvasImageSource|null>} [options.loadImage]
  * @param {boolean} [options.waitForFonts] see renderToCanvas

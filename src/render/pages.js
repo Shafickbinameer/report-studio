@@ -6,11 +6,15 @@
  * worked out once, here, rather than four slightly different times. Nothing in
  * this file touches the document, so the engine-only entry points can use it.
  *
- * Pages are named the way they are printed - 1 is the first - because the
- * person choosing them is reading the numbers off the pages. "Print 3 to 5"
+ * A range typed by a person names pages the way they are printed - 1 is the
+ * first - because they are reading the numbers off the pages. "Print 3 to 5"
  * means the sheets that say Page 3, Page 4 and Page 5 at the bottom, and those
  * numbers were written into the page text when the report was built, so a
  * selection only picks pages out; it never renumbers them.
+ *
+ * An array is for code, and counts the way the report's own `pages` array
+ * does - 0 is the first - as `pages` always has (1.4.0 took 0-based indexes,
+ * and a caller that already passes them keeps getting the same pages).
  */
 
 
@@ -90,10 +94,11 @@ export function parsePageRange(text, total) {
  * The `pages` option every renderer takes, as 0-based indexes into the
  * report's page list.
  *
- * Absent, it is every page. A string is a range, read by parsePageRange. An
- * array is page numbers, 1-based, drawn in the order given - so a caller that
- * wants the last page first, or a page twice, can have it; a range string is
- * for people, an array is for code that already knows what it wants.
+ * Absent, it is every page. A string is a range, read by parsePageRange, in
+ * page numbers as printed. An array is indexes into report.pages, 0-based,
+ * drawn in the order given - so a caller that wants the last page first, or a
+ * page twice, can have it; a range string is for people, an array is for code
+ * that already knows what it wants.
  *
  * @param {object} report a buildPages result
  * @param {number[]|string} [pages]
@@ -111,17 +116,17 @@ export function pageIndexes(report, pages) {
 
     if (!Array.isArray(pages)) {
         throw new TypeError(
-            'pages takes page numbers, such as [1, 2, 5], or a range, such as "1-2, 5".');
+            'pages takes page indexes counted from 0, such as [0, 1, 4], or a range of printed page numbers, such as "1-2, 5".');
     }
 
     return pages.map((n) => {
-        if (!Number.isInteger(n) || n < 1 || n > total) {
+        if (!Number.isInteger(n) || n < 0 || n >= total) {
             throw new RangeError(
-                `Page ${String(n)} does not exist; the report has pages 1 to ${total}. ` +
-                'Pages are numbered as they print, from 1.');
+                `Page index ${String(n)} does not exist; the report's pages are 0 to ${total - 1}. ` +
+                'An array counts pages from 0, as report.pages does; a range string such as "1-3" counts them as printed, from 1.');
         }
 
-        return n - 1;
+        return n;
     });
 }
 
