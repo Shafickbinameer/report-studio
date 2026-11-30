@@ -14,6 +14,8 @@
 
 export {
     buildPages,
+    buildPagesAsync,
+    withParams,
     resolve,
     group,
     measure,

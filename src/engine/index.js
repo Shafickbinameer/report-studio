@@ -8,7 +8,7 @@
 
 import { resolve } from './resolve.js';
 import { group } from './group.js';
-import { measureInPlace } from './measure.js';
+import { measureInPlace, rowHeightsFor } from './measure.js';
 import { paginateInPlace } from './paginate.js';
 import { tablesOf } from './tables.js';
 import { buildLabels, buildLetters } from './modes.js';
@@ -75,6 +75,89 @@ export function buildPages(layout, data, options = {}) {
     }
 
     return paginateInPlace(measureInPlace(group(resolved, payload)));
+}
+
+
+/**
+ * buildPages for a large report in a page that has to stay usable while it
+ * builds: the same result, worked out a slice at a time.
+ *
+ * Nearly all of a long report's build is measuring its rows - each cell's text
+ * against its column, to know how tall each row has to be. That is done here
+ * a few thousand rows at a time, handing the thread back between slices, so a
+ * spinner turns, `onProgress` can say how far it has got and `signal` can
+ * stop it. Laying the measured rows out on pages is quick and is done in one
+ * go at the end.
+ *
+ * @param {object} layout
+ * @param {object} data
+ * @param {object} [options] buildPages' options, and:
+ * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
+ *   told after each slice: rows measured of rows in all, phase 'measure';
+ *   then once more with phase 'paginate' when the pages are done
+ * @param {AbortSignal} [options.signal] stops between slices; rejects with an AbortError
+ * @param {number} [options.slice] rows measured between pauses; 2000 by default
+ * @returns {Promise<object>} what buildPages returns
+ */
+export async function buildPagesAsync(layout, data, options = {}) {
+    const { onProgress, signal } = options;
+    const slice = Number.isInteger(options.slice) && options.slice > 0 ? options.slice : 2000;
+
+    const stop = () => {
+        if (signal?.aborted) {
+            throw signal.reason ?? new DOMException('The report build was cancelled.', 'AbortError');
+        }
+    };
+    const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    stop();
+
+    /** labels and letters build a record at a time already; nothing long to slice */
+    if (layout?.mode === 'labels' || layout?.mode === 'letter') {
+        const built = buildPages(layout, data, options);
+        onProgress?.({ done: 1, total: 1, phase: 'paginate' });
+        return built;
+    }
+
+    const payload = withParams(layout, data, options?.params);
+    const resolved = resolve(layout, payload);
+    if (options?.summary === true) {
+        for (const table of tablesOf(resolved)) table.summary = true;
+    }
+    const grouped = group(resolved, payload);
+
+    /** every list of rows to measure, and where its heights go */
+    const work = [];
+    for (const table of tablesOf(grouped)) {
+        if (Array.isArray(table.groups)) {
+            for (const g of table.groups) work.push({ table, rows: g.rows, owner: g });
+        } else {
+            work.push({ table, rows: table.row ?? [], owner: table });
+        }
+        table.rowHeightsReady = true;
+    }
+
+    const total = work.reduce((n, w) => n + w.rows.length, 0);
+    let done = 0;
+
+    for (const { table, rows, owner } of work) {
+        const heights = [];
+
+        for (let from = 0; from < rows.length; from += slice) {
+            heights.push(...rowHeightsFor(table, rows.slice(from, from + slice)));
+            done += Math.min(slice, rows.length - from);
+
+            onProgress?.({ done, total, phase: 'measure' });
+            await pause();
+            stop();
+        }
+
+        owner.rowHeights = heights;
+    }
+
+    const built = paginateInPlace(measureInPlace(grouped));
+    onProgress?.({ done: total, total, phase: 'paginate' });
+    return built;
 }
 
 

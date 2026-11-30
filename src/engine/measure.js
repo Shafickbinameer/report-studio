@@ -385,7 +385,11 @@ function measureTableItem(item, json) {
      * the three of them come to disagree.
      */
     if (!Array.isArray(item.groups)) {
-        item.rowHeights = rowHeightsFor(item, item.row);
+        /** buildPagesAsync measured them already, a slice at a time */
+        if (!(item.rowHeightsReady === true && item.rowHeights?.length === (item.row ?? []).length)) {
+            item.rowHeights = rowHeightsFor(item, item.row);
+        }
+        delete item.rowHeightsReady;
 
         return headerHgt + total(item.rowHeights);
     }
@@ -399,8 +403,13 @@ function measureTableItem(item, json) {
     let height = 0;
 
     /** the table whole, on one page: only its first group is first on the page */
+    const ready = item.rowHeightsReady === true;
+    delete item.rowHeightsReady;
+
     item.groups.forEach((group, n) => {
-        group.rowHeights = rowHeightsFor(item, group.rows);
+        if (!(ready && group.rowHeights?.length === group.rows.length)) {
+            group.rowHeights = rowHeightsFor(item, group.rows);
+        }
 
         const frame = groupFrame(item, group, n === 0, true);
 
