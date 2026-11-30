@@ -171,9 +171,11 @@ describe('zoom', () => {
         click(menu.querySelector(`.dropdown-item[data-value="${value}"]`));
     }
 
-    function shortcut(key, { ctrlKey = false, altKey = false, target = root() } = {}) {
+    function shortcut(key, {
+        ctrlKey = false, altKey = false, metaKey = false, shiftKey = false, target = root()
+    } = {}) {
         target.dispatchEvent(new KeyboardEvent('keydown', {
-            key, ctrlKey, altKey, bubbles: true, cancelable: true
+            key, ctrlKey, altKey, metaKey, shiftKey, bubbles: true, cancelable: true
         }));
     }
 
@@ -311,6 +313,61 @@ describe('zoom', () => {
         shortcut('z', { target: box });
 
         expect(label()).toBe('100%');
+    });
+
+    it('zooms in on ctrl+plus and out on ctrl+minus, as the viewer does', () => {
+        show();
+
+        /** ctrl+= is ctrl+plus with shift up; ctrl+shift+= arrives as + */
+        shortcut('=', { ctrlKey: true });
+        expect(label()).toBe('125%');
+
+        shortcut('+', { ctrlKey: true, shiftKey: true });
+        expect(label()).toBe('150%');
+
+        shortcut('-', { ctrlKey: true });
+        expect(label()).toBe('125%');
+
+        /** cmd on a Mac */
+        shortcut('-', { metaKey: true });
+        expect(label()).toBe('100%');
+
+        shortcut('_', { ctrlKey: true, shiftKey: true });
+        expect(label()).toBe('75%');
+    });
+
+    it('keeps ctrl+plus and ctrl+minus from zooming the whole browser page', () => {
+        show();
+
+        const zoomIn = new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true });
+        root().dispatchEvent(zoomIn);
+        expect(zoomIn.defaultPrevented).toBe(true);
+
+        const zoomOut = new KeyboardEvent('keydown', { key: '-', ctrlKey: true, bubbles: true, cancelable: true });
+        root().dispatchEvent(zoomOut);
+        expect(zoomOut.defaultPrevented).toBe(true);
+    });
+
+    it('zooms on ctrl+plus even while a field in the rail has the caret, since it types nothing', () => {
+        show();
+
+        const box = root().querySelector('[data-field="name"]');
+        box.focus();
+        shortcut('=', { ctrlKey: true, target: box });
+
+        expect(label()).toBe('125%');
+    });
+
+    it('stops at the ends on ctrl+plus and ctrl+minus too', () => {
+        show();
+        choose('3');
+
+        shortcut('=', { ctrlKey: true });
+        expect(label()).toBe('300%');
+
+        choose('0.5');
+        shortcut('-', { ctrlKey: true });
+        expect(label()).toBe('50%');
     });
 
     it('goes back to 100% on ctrl+0', () => {

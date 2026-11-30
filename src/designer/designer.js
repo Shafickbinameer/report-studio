@@ -2225,12 +2225,28 @@ export function createDesigner({
         }
 
         /**
-         * ctrl+0 is the way back to 100% from wherever the z key has got to.
-         * The stepping itself is z's; ctrl +/- is left to the browser here,
-         * which is not something the viewer next door does - a report being
-         * arranged is scrolled and dragged far more than one being read, and a
-         * modifier on every zoom is one modifier too many for that.
+         * ctrl +/- steps the design's zoom and ctrl+0 goes back to 100%, as in
+         * the viewer next door and in every design tool. Left to the browser,
+         * ctrl +/- scaled the whole designer - bar, rail and all - rather than
+         * the page being designed, which is never what was meant.
+         *
+         * Taken even while a field has the caret: ctrl +/- types nothing, so
+         * there is nothing in the rail for it to break. `=` and `_` are the
+         * same keys with shift up or down, `+` and `-` also arrive from the
+         * number pad, and z / alt+z (above) still do the same without ctrl.
          */
+        if (key === '+' || key === '=') {
+            event.preventDefault();
+            stepZoom(1);
+            return;
+        }
+
+        if (key === '-' || key === '_') {
+            event.preventDefault();
+            stepZoom(-1);
+            return;
+        }
+
         if (key === '0') {
             event.preventDefault();
             setZoom(1);
@@ -2424,7 +2440,7 @@ function chrome(layout) {
         <div class="dz-bar-group dz-zoom-group">
             <button type="button" class="dz-tool" data-role="zoom-out"
                     data-action="zoom-out"
-                    title="Zoom out (alt+Z)" aria-label="Zoom out">&#8722;</button>
+                    title="Zoom out (ctrl+minus or alt+Z)" aria-label="Zoom out">&#8722;</button>
 
             <div class="dropdown" data-role="zoom-dropdown">
                 <button type="button" class="dropdown-trigger" data-role="zoom"
@@ -2447,7 +2463,7 @@ function chrome(layout) {
 
             <button type="button" class="dz-tool" data-role="zoom-in"
                     data-action="zoom-in"
-                    title="Zoom in (Z)" aria-label="Zoom in">&#43;</button>
+                    title="Zoom in (ctrl+plus or Z)" aria-label="Zoom in">&#43;</button>
         </div>
     </header>
 
