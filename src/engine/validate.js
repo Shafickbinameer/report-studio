@@ -13,6 +13,7 @@ import {
 } from './format.js';
 import { HIGHLIGHT_OPS, HIGHLIGHT_STYLE_KEYS } from './highlight.js';
 import { parseExpression } from './calculate.js';
+import { formulaErrors } from './formula.js';
 import { designHeight } from './measure.js';
 import { TEXT_OVERFLOWS } from './text-metrics.js';
 
@@ -413,9 +414,14 @@ function validateItem(item, where, issues) {
         issues.push(`${where}.layer must be a number`);
     }
 
+    validateCondition(item.visibleWhen, `${where}.visibleWhen`, issues);
+
     if (item.type === 'text') {
         if (typeof item.value !== 'string') {
             issues.push(`${where}.value must be a string`);
+        }
+        for (const { expression, error } of formulaErrors(item.value)) {
+            issues.push(`${where}.value: the formula {= ${expression}} ${error}`);
         }
         validateFormat(item.format, `${where}.format`, issues, true);
         validateHighlight(item.highlight, `${where}.highlight`, issues, false);
@@ -475,10 +481,31 @@ function validateItem(item, where, issues) {
                 : { error: 'must be text' };
             if (parsed.error) issues.push(`${where}.columns[${k}].expression ${parsed.error}`);
         }
+        validateCondition(col?.visibleWhen, `${where}.columns[${k}].visibleWhen`, issues);
         validateHighlight(col?.highlight, `${where}.columns[${k}].highlight`, issues, false);
     });
 
     validateHighlight(item.rowHighlight, `${where}.rowHighlight`, issues, true);
+}
+
+
+/**
+ * A `visibleWhen`: an expression in calculate.js's language, read here so a
+ * typo is reported rather than quietly showing the item every time.
+ * @param {*} condition
+ * @param {string} where
+ * @param {string[]} issues
+ */
+function validateCondition(condition, where, issues) {
+    if (condition == null || condition === '') return;
+
+    if (typeof condition !== 'string') {
+        issues.push(`${where} must be text, such as "header.withAddress" or "total > 0"`);
+        return;
+    }
+
+    const { error } = parseExpression(condition);
+    if (error) issues.push(`${where} ${error}`);
 }
 
 

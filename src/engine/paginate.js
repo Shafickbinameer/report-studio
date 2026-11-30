@@ -4,8 +4,9 @@ import { levelsOf, groupFrame, fragmentBandsOf, startsPage } from './tables.js';
 import { designHeight, total, headerHeightFor, bandsHeight } from './measure.js';
 import { formatValue, percentFormat } from './format.js';
 import { PERCENTAGE, shownValue } from './group.js';
-import { soleKey } from './resolve.js';
+import { soleKey, PAGE_TOTALS } from './resolve.js';
 import { highlightFor } from './highlight.js';
+import { formulaOf } from './formula.js';
 
 
 const REGEX = /\{([^{}]+)\}/g;
@@ -337,10 +338,28 @@ function calPages(bands, context) {
          * in declaration order let a header text written after the table get
          * carried to whatever page the table happened to end on.
          */
-        const ordered = [...band.items].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+        const ordered = [
+            ...band.items,
+            ...(band.collapsed ?? []).map(space => ({ collapsed: true, y: space.y, h: space.h }))
+        ].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
 
         for (const item of ordered) {
             const itemY = item.y ?? 0;
+
+            /**
+             * Where a hidden item would have been (group.js took it out over its
+             * `visibleWhen`). It is booked as an item that grew to nothing, so
+             * what sat under it floats up by its height - the same arithmetic
+             * that moves things down under a table that grew. Anything beside it
+             * that reaches as low still holds the line, as it would anyway.
+             */
+            if (item.collapsed) {
+                grown.push({
+                    designBottom: (itemY - carry) + item.h,
+                    actualBottom: pageY(itemY)
+                });
+                continue;
+            }
             const localBottom = pageY(itemY) + item.measuredHeight;
 
             if (localBottom > detailZone() && item.type != "table") {
@@ -853,6 +872,11 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
     const resolved = structuredClone(bandTemplate);
     resolved.level = level;
 
+    /** what this group's `visibleWhen`s turned down, as group.js found */
+    if (grp.hidden?.length) {
+        resolved.items = resolved.items.filter(item => !grp.hidden.includes(item.id));
+    }
+
     for (const item of resolved.items) {
         if (item.type !== "text") continue;
         /**
@@ -872,6 +896,7 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
 
             if (found.value === undefined) return found.text;
             if (found.value == null) return '';
+            if (found.formula && typeof found.value === 'boolean') return found.value ? 'Yes' : 'No';
             if (found.share) return formatValue(found.value, percentFormat(item.format));
             return formatValue(found.value, found.count ? null : item.format);
         });
@@ -898,7 +923,15 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
  *   left standing, else the `value` it stands for - formatted by the caller
  */
 function groupPlaceholder(match, key, grp, sampleRow) {
-    if (PAGE_KEYS.includes(key)) return { text: match };
+    if (PAGE_KEYS.includes(key) || PAGE_TOTALS.test(key)) return { text: match };
+
+    /** a formula, worked out for this group by group.js */
+    if (formulaOf(key) !== null) {
+        return { value: grp.formulas?.[key] ?? null, formula: true };
+    }
+
+    /** {row.region}: the group's row, said in so many words */
+    if (key.startsWith('row.')) return { value: sampleRow?.[key.slice(4)] ?? null };
 
     const expr = key.match(/^(\w+)\((.*?)\)$/);
 
