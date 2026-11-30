@@ -75,6 +75,9 @@ export { render } from './render/render.js';
 export { renderToCanvas, drawPage, pageImageSources, loadImage, CANVAS_DEFAULTS } from './render/canvas.js';
 export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render/pdf.js';
 
+/** a TrueType font read once, to check it early or hand reportToVectorPDF's `fonts` a parsed font */
+export { loadFont } from './engine/truetype.js';
+
 /**
  * The viewer: paging, zoom, search, print, PDF, CSV and Excel over a page list.
  *

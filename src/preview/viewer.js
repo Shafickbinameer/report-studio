@@ -123,7 +123,11 @@ export function openViewerWindow({
 }
 
 
-export function createViewer({ mount, paginated, title } = {}) {
+/**
+ * `pdf` is what the PDF export passes on to reportToVectorPDF - `fonts` and
+ * `shaper`, for text the built-in PDF fonts cannot show.
+ */
+export function createViewer({ mount, paginated, title, pdf } = {}) {
     const root = typeof mount === 'string' ? document.querySelector(mount) : mount;
 
     if (!root) {
@@ -503,7 +507,9 @@ export function createViewer({ mount, paginated, title } = {}) {
 
     function pdfBytes() {
         if (!pdfWritten) {
-            pdfWritten = reportToVectorPDF(paginated, { title: paginated.name || undefined });
+            pdfWritten = reportToVectorPDF(paginated, {
+                title: paginated.name || undefined, fonts: pdf?.fonts, shaper: pdf?.shaper
+            });
             pdfWritten.catch(() => { pdfWritten = null; });
         }
 

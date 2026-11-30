@@ -386,15 +386,107 @@ export function reportToPDF(
 ): Promise<Uint8Array>;
 
 /**
+ * A TrueType font read from its file (truetype.js). Only TrueType outlines
+ * (`glyf`) are read; a CFF-outline .otf, WOFF or WOFF2 throws an Error saying so.
+ */
+export interface TrueTypeFont {
+    /** the file's bytes, as given - to load the same font into a shaper */
+    readonly data: Uint8Array;
+    /** which font of a collection (.ttc) this is; 0 for a single font */
+    readonly index: number;
+    readonly family: string;
+    readonly postscriptName: string;
+    readonly unitsPerEm: number;
+    readonly numGlyphs: number;
+    /** OS/2 usWeightClass: 400 regular, 700 bold */
+    readonly weight: number;
+    readonly italicAngle: number;
+    /** OS/2 fsType; 0x0002 asks that the font not be embedded (reported, not enforced) */
+    readonly embedding: number;
+    /** the glyph a code point is drawn with; 0 when the font has none */
+    glyphFor(codePoint: number): number;
+    /** a glyph's advance, in font units */
+    advance(glyph: number): number;
+    /** whether the font has every (visible) character of a text */
+    covers(text: string): boolean;
+    /** the font cut down to these glyphs (and their composites' parts), numbering kept */
+    subset(glyphs: Iterable<number>): Uint8Array;
+}
+
+/**
+ * A TrueType font from its file's bytes, parsed once per buffer: the same
+ * ArrayBuffer or Uint8Array gives back the same font. `index` picks a font of a
+ * collection (.ttc).
+ */
+export function loadFont(data: ArrayBuffer | Uint8Array, options?: { index?: number }): TrueTypeFont;
+
+/** one glyph of shaped text, in font units */
+export interface ShapedGlyph {
+    /** the glyph id in the font */
+    glyph: number;
+    /** the UTF-16 index in the text of the first character this glyph is for (harfbuzz's cluster) */
+    cluster: number;
+    /** how far the pen moves after it */
+    xAdvance: number;
+    /** where the glyph sits from the pen, right and up. Default 0 */
+    xOffset?: number;
+    yOffset?: number;
+}
+
+/**
+ * Glyphs for a text in a font, left to right as they sit on the line, in font
+ * units - harfbuzz, as the host loads it (see the README for a harfbuzzjs
+ * adapter). Return null to leave the text to the package. harfbuzzjs's
+ * harfbuzzjs 0.x buffer.json() records ({ g, cl, ax, dx, dy }) are accepted as well.
+ */
+export type PdfShaper = (text: string, font: TrueTypeFont) => ShapedGlyph[] | null | undefined;
+
+/** a TrueType font for the vector PDF to write text in */
+export interface PdfFont {
+    /** the CSS family it is, matched case-insensitively against a text's font-family stack */
+    family: string;
+    /** the .ttf (or .ttc, with index) file's bytes */
+    data?: ArrayBuffer | Uint8Array;
+    /** or a font loadFont already read */
+    font?: TrueTypeFont;
+    /** 'bold' or 600 and over for a bold face. Default: what the font says of itself */
+    weight?: 'normal' | 'bold' | number | string;
+    /** 'italic' for an italic face. Default: what the font says of itself */
+    style?: 'normal' | 'italic' | string;
+    /** which font of a collection (.ttc). Default 0 */
+    index?: number;
+}
+
+export interface VectorPDFOptions extends Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> {
+    title?: string;
+    pages?: number[];
+    /**
+     * fonts to write text in, embedded as real text (only the glyphs used).
+     * A text whose family stack names one is set in it, character by
+     * character down the stack as a browser picks; text the built-in fonts lack
+     * (the ₹ in a Helvetica line) falls back to any of these that has it
+     */
+    fonts?: PdfFont[];
+    /**
+     * shapes the scripts that need it (Kannada, Tamil, Malayalam, Devanagari,
+     * Arabic, Thai ...). Without one, those stay pictures drawn by the browser;
+     * Latin, Greek, Cyrillic and symbols need none
+     */
+    shaper?: PdfShaper;
+}
+
+/**
  * a built report as a vector PDF: selectable text in the built-in Helvetica,
  * Times or Courier, rules and boxes as lines, pictures embedded once. What the
  * built-in fonts cannot show (the rupee sign, a Tamil or Malayalam word) is
- * drawn by the browser and placed in the line as a picture, once per document;
- * a line in a web font is a picture whole
+ * written in one of `fonts` when one has it (and, for a script that needs
+ * shaping, there is a `shaper`); otherwise it is drawn by the browser and
+ * placed in the line as a picture, once per document. A line in a web font
+ * that is not one of `fonts` is a picture whole
  */
 export function reportToVectorPDF(
     paginated: PaginatedReport,
-    options?: Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> & { title?: string; pages?: number[] }
+    options?: VectorPDFOptions
 ): Promise<Uint8Array>;
 
 /** a canvas's pixels as toPDF takes them */
@@ -410,6 +502,8 @@ export interface ViewerOptions {
     paginated: PaginatedReport;
     /** shown in the viewer's toolbar */
     title?: string;
+    /** passed on to reportToVectorPDF by the PDF export and print */
+    pdf?: Pick<VectorPDFOptions, 'fonts' | 'shaper'>;
 }
 
 export interface ViewerHandle {
