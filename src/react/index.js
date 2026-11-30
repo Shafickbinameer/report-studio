@@ -25,7 +25,7 @@ import { createViewer } from '../preview/viewer.js';
 /** the viewer's methods, forwarded from the ref to whichever viewer is mounted */
 const VIEWER_METHODS = [
     'show', 'next', 'prev', 'find', 'print', 'downloadPDF', 'downloadCSV', 'downloadXLSX',
-    'openExport', 'closeExport', 'confirmExport',
+    'openExport', 'closeExport', 'confirmExport', 'openPrintDialog', 'closePrintDialog',
     'setZoom', 'zoomIn', 'zoomOut', 'fitWidth'
 ];
 

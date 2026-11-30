@@ -822,3 +822,158 @@
   opacity: .5;
   cursor: not-allowed;
 }
+
+/* ---------------- the print dialog ---------------- */
+
+/**
+ * Which pages to print or save, then how far the PDF has got. The shell is
+ * shared/modal.css - the card, the title bar, the footer - so this is only
+ * what goes inside it: three choices drawn as rows, the range field drawn as
+ * every field in the product is (a grey box, the accent ring when it has the
+ * keys), and a bar in the accent for the progress.
+ */
+.report-viewer .print-dialog .modal-card {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.report-viewer .print-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.report-viewer .print-label {
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.report-viewer .print-choice,
+.report-viewer .print-choice-range > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.report-viewer .print-choice-range > label {
+  flex: none;
+  min-height: 0;
+}
+
+.report-viewer .print-choice input[type="radio"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.report-viewer .print-choice input[type="radio"]:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+/* how many pages "All" is, which page "Current" is: a quiet note at the row's end */
+.report-viewer .print-aside {
+  margin-left: auto;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-viewer .print-range {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-viewer .print-range::placeholder {
+  color: var(--ink-soft);
+}
+
+.report-viewer .print-range:hover:not(:disabled) {
+  border-color: var(--border);
+}
+
+.report-viewer .print-range:focus-visible {
+  outline: none;
+  border-color: var(--accent-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+  background: var(--surface);
+}
+
+/* a range that cannot be printed says so in the one red the product has */
+.report-viewer .print-range[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.report-viewer .print-note[data-state="error"] {
+  color: var(--danger);
+}
+
+.report-viewer .print-choices input:disabled,
+.report-viewer .print-choices input:disabled + span {
+  opacity: .5;
+  cursor: default;
+}
+
+.report-viewer .print-progress {
+  margin-top: 16px;
+}
+
+.report-viewer .print-progress[hidden] {
+  display: none;
+}
+
+.report-viewer .print-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-muted);
+}
+
+.report-viewer .print-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width .15s linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .report-viewer .print-fill {
+    transition: none;
+  }
+}
+
+.report-viewer .print-status {
+  margin-top: 8px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the confirm button gives way to the progress, leaving Cancel alone in the footer */
+.report-viewer .print-dialog .modal-actions button[hidden] {
+  display: none;
+}
+
+/**
+ * A print of chosen pages keeps the page on screen in the stack even when it
+ * is not one of them, so the screen does not change under the dialog. It is
+ * not printed.
+ */
+@media print {
+  .report-viewer .page.is-print-skip {
+    display: none;
+  }
+}

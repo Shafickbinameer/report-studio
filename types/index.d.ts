@@ -318,8 +318,42 @@ export function pdfImage(image: PdfImage): Promise<
 
 /* ---------------------------------------------------------------- render */
 
-/** a built report as HTML markup, with no viewer around it */
-export function render(paginated: PaginatedReport): string;
+/**
+ * Which pages to draw: page numbers as printed (1 is the first), drawn in the
+ * order given, or a range as a person types it - "1-3, 5, 8-", "all" - drawn in
+ * page order. A page keeps the number the engine printed on it.
+ */
+export type PageSelection = number[] | string;
+
+/**
+ * A range as a person types it - "1-3, 5, 8-", "-4", "" or "all" for every
+ * page - as sorted, unrepeated, 1-based page numbers.
+ * @throws RangeError naming the part that is wrong and the pages there are
+ */
+export function parsePageRange(range: string, totalPages: number): number[];
+
+/** how far a long run has got; `phase` is 'pages', or 'images' while renderToCanvas loads a page's pictures */
+export interface RenderProgress {
+    done: number;
+    total: number;
+    phase?: 'pages' | 'images';
+}
+
+/**
+ * What the asynchronous renderers take for a long run: onProgress after each
+ * step, and a signal that cancels between pages - the promise then rejects
+ * with an AbortError DOMException (or the reason abort() was given).
+ */
+export interface RenderControl {
+    onProgress?: (progress: RenderProgress) => void;
+    signal?: AbortSignal;
+}
+
+/**
+ * a built report as HTML markup, with no viewer around it; `pages` picks some
+ * of them. Synchronous, so it takes no onProgress or signal
+ */
+export function render(paginated: PaginatedReport, options?: { pages?: PageSelection }): string;
 
 /** colours for what report.css leaves to its variables; a canvas has no stylesheet */
 export interface CanvasTheme {
@@ -335,7 +369,7 @@ export interface CanvasTheme {
 
 export const CANVAS_DEFAULTS: Readonly<Required<CanvasTheme>>;
 
-export interface RenderToCanvasOptions {
+export interface RenderToCanvasOptions extends RenderControl {
     /** which page, 0-based. Default 0 */
     page?: number;
     /** device pixels per page pixel: 2 for a sharp thumbnail, 203 / 96 for a 203 dpi printer. Default 1 */
@@ -354,8 +388,18 @@ export interface RenderToCanvasOptions {
  * have loaded. Needs a browser, or an OffscreenCanvas, or `options.canvas`.
  */
 export function renderToCanvas(
-    paginated: PaginatedReport, options?: RenderToCanvasOptions
+    paginated: PaginatedReport, options?: RenderToCanvasOptions & { pages?: undefined }
 ): Promise<HTMLCanvasElement | OffscreenCanvas>;
+
+/**
+ * Several pages, each on a canvas of its own, in order. They are all held at
+ * once: for hundreds of pages at print resolution, draw one at a time with
+ * `page`, or use reportToPDF.
+ */
+export function renderToCanvas(
+    paginated: PaginatedReport,
+    options: Omit<RenderToCanvasOptions, 'page' | 'canvas'> & { pages: PageSelection }
+): Promise<Array<HTMLCanvasElement | OffscreenCanvas>>;
 
 /**
  * One page drawn into a 2D context synchronously, in page pixels, under the
@@ -382,7 +426,7 @@ export const PDF_SCALE: number;
 /** a built report as PDF bytes, each page drawn with renderToCanvas */
 export function reportToPDF(
     paginated: PaginatedReport,
-    options?: Omit<RenderToCanvasOptions, 'page' | 'canvas' | 'waitForFonts'> & { title?: string; pages?: number[] }
+    options?: Omit<RenderToCanvasOptions, 'page' | 'canvas' | 'waitForFonts'> & { title?: string; pages?: PageSelection }
 ): Promise<Uint8Array>;
 
 /**
@@ -394,7 +438,8 @@ export function reportToPDF(
  */
 export function reportToVectorPDF(
     paginated: PaginatedReport,
-    options?: Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> & { title?: string; pages?: number[] }
+    options?: Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> & RenderControl
+        & { title?: string; pages?: PageSelection }
 ): Promise<Uint8Array>;
 
 /** a canvas's pixels as toPDF takes them */
@@ -420,15 +465,29 @@ export interface ViewerHandle {
     find(query: string): void;
     /**
      * opens the print dialog - with the report's PDF in desktop Chromium
-     * browsers, the page itself elsewhere. The Print button spins meanwhile;
-     * settles once the dialog has been asked for
+     * browsers, the page itself elsewhere - for every page or the `pages`
+     * given, without asking which (the Print button and ctrl+P ask). The Print
+     * button spins meanwhile; settles once the dialog has been asked for, and
+     * rejects for pages the report does not have
      */
-    print(): Promise<void>;
+    print(options?: { pages?: PageSelection } & RenderControl): Promise<void>;
     /**
-     * writes the report as a vector PDF (reportToVectorPDF) and downloads it;
-     * the file follows a moment later. Opens the print dialog should writing fail
+     * writes the report, or the `pages` given, as a vector PDF
+     * (reportToVectorPDF) and downloads it; the file follows a moment later.
+     * Opens the print dialog should writing fail.
+     * @throws RangeError for pages the report does not have
      */
-    downloadPDF(): boolean;
+    downloadPDF(options?: { pages?: PageSelection } & RenderControl): boolean;
+    /**
+     * asks which pages to print ('print') or download as a PDF ('pdf') - all,
+     * the current one, or a range - then shows the PDF being written, page by
+     * page, with a Cancel that stops it
+     */
+    openPrintDialog(mode?: 'print' | 'pdf'): void;
+    /** closes the print dialog, cancelling the PDF it was writing */
+    closePrintDialog(): void;
+    /** whether the print dialog is open */
+    readonly printDialogOpen: boolean;
     /**
      * false when the report has nothing to write. The file follows a moment
      * later, once the Export button's spinner is on screen

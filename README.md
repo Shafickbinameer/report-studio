@@ -221,6 +221,18 @@ and only asks which printer. Firefox, Safari and phone browsers print the
 page itself, as before, which is slower for a long report. Printing from the
 browser's own menu also prints the page.
 
+For a report of more than one page, Print and Export's PDF first ask which
+pages: All, the current page, or a range such as `1-3, 5, 8-` (`8-` is page 8
+to the end). The range is checked as you type, and a page the report doesn't
+have is named before you press Print. Enter confirms and Escape cancels. While
+the PDF is written the dialog shows *Preparing page 12 of 340* with a Cancel
+button that stops it. Each page keeps the number it was built with, so page 5
+printed alone still says "Page 5 of 12".
+
+From code, `viewer.print({ pages: '2-4' })` and
+`viewer.downloadPDF({ pages: [1, 3] })` skip the question, and
+`viewer.openPrintDialog('print' | 'pdf')` asks it.
+
 For CSV, the viewer's export writes every table in the order they print. From
 code, `toCSV(pages, { table: 'refunds' })` writes one table, and
 `reportTables(pages)` lists the tables a report has.
@@ -250,6 +262,37 @@ nothing to write); it embeds `data:` pictures only. `await toXLSXAsync(pages)`
 fetches URL pictures first, and `reportImageSources(pages)` lists the URLs it
 would fetch. Pass `{ report: false }` or `{ tables: false }` to leave a kind of
 sheet out, or `{ styled: false }` for plain data with bold headers.
+
+### Printing some pages
+
+`reportToVectorPDF`, `reportToPDF`, `renderToCanvas` and `render` take a
+`pages` option: page numbers as printed (1 is the first), or a range string.
+The async ones also take `onProgress` and `signal`:
+
+```js
+import { reportToVectorPDF, parsePageRange } from 'report-studio';
+
+const controller = new AbortController();
+
+const pdf = await reportToVectorPDF(built, {
+    pages: '1-3, 5',                       // or [1, 2, 3, 5]
+    onProgress: ({ done, total }) => console.log(`${done} of ${total}`),
+    signal: controller.signal              // controller.abort() stops it between pages
+});
+
+parsePageRange('1-3, 5, 8-', 10);          // [1, 2, 3, 5, 8, 9, 10]
+parsePageRange('12', 10);                  // RangeError: "12" is past the last page; pages run from 1 to 10.
+```
+
+* `onProgress({ done, total, phase })` is called after each page (`phase` is
+  `'pages'`). `renderToCanvas` for one page also reports each picture it loads,
+  with `phase: 'images'`.
+* A cancelled run rejects with an `AbortError` `DOMException`.
+* `renderToCanvas` with `pages` resolves to an array of canvases, one a page.
+* `render()` is synchronous, so it takes `pages` but not `onProgress` or
+  `signal`.
+* In 1.4, `pages` on `reportToPDF` and `reportToVectorPDF` took 0-based
+  indexes. It now takes page numbers from 1, so `[1]` is the first page.
 
 ### Grouping
 
@@ -583,7 +626,8 @@ function SalesReport({ layout, sales }) {
 * A layout or data the engine can't use throws a `ReportError` while
   rendering. Wrap the component in an error boundary to show it.
 * A `ref` gives you the viewer's controls: `next()`, `prev()`, `show(index)`,
-  `find(text)`, `print()`, `downloadCSV()`, `downloadXLSX()`, `setZoom(n)`, `fitWidth()`, and
+  `find(text)`, `print()`, `downloadPDF()`, `downloadCSV()`, `downloadXLSX()`,
+  `openPrintDialog()`, `setZoom(n)`, `fitWidth()`, and
   `page`, `pageCount` and `zoom`.
 
 The designer is a separate import, like the plain-JS one:

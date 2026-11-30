@@ -335,7 +335,7 @@ describe('reportToVectorPDF', () => {
 
     it('draws the pages asked for, and only those', async () => {
         const built = report([band('detail', [table()], { height: 40 })], { items: rows(80) });
-        const pdf = await reportToVectorPDF(built, { pages: [1] });
+        const pdf = await reportToVectorPDF(built, { pages: [2] });
 
         expect(ascii(pdf)).toContain('/Count 1');
         const [page] = await pageContents(pdf);

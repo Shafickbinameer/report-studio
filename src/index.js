@@ -76,6 +76,13 @@ export { renderToCanvas, drawPage, pageImageSources, loadImage, CANVAS_DEFAULTS 
 export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render/pdf.js';
 
 /**
+ * Which pages to draw, as a person types it - "1-3, 5, 8-" - read into page
+ * numbers, with an error that says what is wrong. Every renderer above takes
+ * the same range as its `pages` option.
+ */
+export { parsePageRange } from './render/pages.js';
+
+/**
  * The viewer: paging, zoom, search, print, PDF, CSV and Excel over a page list.
  *
  * It takes one empty element and builds the rest, the same way createDesigner

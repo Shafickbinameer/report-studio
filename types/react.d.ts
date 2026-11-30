@@ -23,7 +23,7 @@ export interface ReportViewerProps {
 }
 
 /** what a ref on ReportViewer receives */
-export type ReportViewerHandle = Omit<ViewerHandle, 'destroy' | 'exportOpen'>;
+export type ReportViewerHandle = Omit<ViewerHandle, 'destroy' | 'exportOpen' | 'printDialogOpen'>;
 
 export const ReportViewer: ForwardRefExoticComponent<
     ReportViewerProps & RefAttributes<ReportViewerHandle>

@@ -20,6 +20,7 @@ import { openWindow, closeWithOpener } from '../shared/window.js';
 import { createDropdown } from '../shared/dropdown.js';
 import { render, renderPage } from '../render/render.js';
 import { reportToVectorPDF } from '../render/pdf.js';
+import { parsePageRange, pageIndexes, isAbort } from '../render/pages.js';
 import { PDF_MIME } from '../engine/pdf.js';
 import { chrome } from './chrome.js';
 
@@ -254,11 +255,14 @@ export function createViewer({ mount, paginated, title } = {}) {
             return;
         }
 
-        if (drawn) {
-            drawn.forEach((page, i) => page.classList.toggle('is-current', i === index));
+        if (drawn && drawn[index]) {
+            for (const page of stack.children) page.classList.toggle('is-current', page === drawn[index]);
             current = drawn[index];
             return;
         }
+
+        /** a page that was not among the ones drawn for printing: back to one page, then this one */
+        dropAll();
 
         const holder = doc.createElement('div');
         holder.innerHTML = renderPage(paginated.pages[index], paginated.page);
@@ -268,22 +272,60 @@ export function createViewer({ mount, paginated, title } = {}) {
         stack.replaceChildren(current);
     }
 
+    /** which pages `drawn` holds, so a print of other pages draws again */
+    let drawnKey = null;
+
     /**
-     * Every page in the stack, for the print dialog - which snapshots the
-     * document as it stands and prints what the print stylesheet reveals. The
-     * page on screen is kept as it is, pictures already loaded and all, and
-     * the others are drawn either side of it.
+     * The pages to print in the stack, for the print dialog - which snapshots
+     * the document as it stands and prints what the print stylesheet reveals.
+     * Every page, or the ones chosen in the viewer's own print dialog.
+     *
+     * The page on screen is kept as it is, pictures already loaded and all,
+     * and the others are drawn around it. When it is not one of the chosen,
+     * it stays first in the stack marked not to print: still on screen, and
+     * first rather than last, because the last page is the one that must not
+     * ask the printer for a sheet after it.
+     *
+     * @param {number[]} [pages] page numbers, 1-based, in print order; all by default
      */
-    function drawAll() {
-        if (drawn || !current) return;
+    function drawAll(pages) {
+        if (!current) return;
 
-        const markup = (from, to) => paginated.pages.slice(from, to)
-            .map(page => renderPage(page, paginated.page)).join('');
+        const numbers = pages ?? Array.from({ length: total }, (_, n) => n + 1);
+        const key = numbers.join(',');
 
-        current.insertAdjacentHTML('beforebegin', markup(0, index));
-        current.insertAdjacentHTML('afterend', markup(index + 1));
+        if (drawn) {
+            if (drawnKey === key) return;
+            dropAll();
+        }
 
-        drawn = [...stack.querySelectorAll(':scope > .page')];
+        const here = index + 1;
+        let kept = false;
+
+        const holder = doc.createElement('div');
+        holder.innerHTML = numbers.map((n) => {
+            if (n === here && !kept) {
+                kept = true;
+                return '<i data-print-here></i>';
+            }
+
+            return renderPage(paginated.pages[n - 1], paginated.page);
+        }).join('');
+
+        if (kept) holder.querySelector('[data-print-here]').replaceWith(current);
+
+        const printed = [...holder.children];
+
+        if (!kept) {
+            current.classList.add('is-print-skip');
+            holder.prepend(current);
+        }
+
+        stack.replaceChildren(...holder.children);
+
+        drawn = [];
+        printed.forEach((page, n) => { drawn[numbers[n] - 1] ??= page; });
+        drawnKey = key;
     }
 
     /** back to the one page on screen, as it is, once printing is over */
@@ -291,6 +333,8 @@ export function createViewer({ mount, paginated, title } = {}) {
         if (!drawn) return;
 
         drawn = null;
+        drawnKey = null;
+        current.classList.remove('is-print-skip');
         stack.replaceChildren(current);
     }
 
@@ -372,7 +416,8 @@ export function createViewer({ mount, paginated, title } = {}) {
             available: () => true,
             summary: () => `Downloads ${reportFilename(paginated, 'pdf')}, ` +
                 `${total} page${total === 1 ? '' : 's'}.`,
-            run: () => downloadPDF()
+            /** a report of more than one page asks which, as Print does */
+            run: () => (total > 1 ? openPrintDialog('pdf') : downloadPDF())
         },
         csv: {
             available: () => reportCSV() !== '',
@@ -426,7 +471,10 @@ export function createViewer({ mount, paginated, title } = {}) {
 
         const job = afterPaint()
             .then(() => (destroyed ? undefined : work()))
-            .catch(error => console.warn(`report-studio: ${name} did not finish.`, error))
+            .catch((error) => {
+                /** a cancel is what was asked for, not something that went wrong */
+                if (!isAbort(error)) console.warn(`report-studio: ${name} did not finish.`, error);
+            })
             .finally(() => {
                 jobs.delete(name);
                 setBusy(button, -1);
@@ -478,36 +526,72 @@ export function createViewer({ mount, paginated, title } = {}) {
      * Search highlights are not part of the drawing, so they never reach it.
      * Should the writer fail, the print dialog is still a way to a PDF.
      *
+     * @param {object} [options]
+     * @param {number[]|string} [options.pages] which pages, numbered as printed; all by default
+     * @param {AbortSignal} [options.signal] cancels the writing between pages
+     * @param {(progress: object) => void} [options.onProgress] told after each page
      * @returns {boolean} true: a file is on its way
+     * @throws {RangeError} for pages the report does not have
      */
-    function downloadPDF() {
-        busyWith('pdf', ui.exportOpen, () => pdfBytes().then(
+    function downloadPDF(options = {}) {
+        savePDF({ ...options, pages: chosenPages(options.pages) });
+        return true;
+    }
+
+    /** downloadPDF's work, as the job, so the print dialog can wait for it */
+    function savePDF(options) {
+        return busyWith('pdf', ui.exportOpen, () => pdfBytes(options).then(
             (bytes) => {
-                if (!destroyed) download(new Blob([bytes], { type: PDF_MIME }), reportFilename(paginated, 'pdf'));
+                if (!destroyed && !options.signal?.aborted) {
+                    download(new Blob([bytes], { type: PDF_MIME }), reportFilename(paginated, 'pdf'));
+                }
             },
             (error) => {
-                if (destroyed) return;
+                if (destroyed || isAbort(error)) return;
                 console.warn('report-studio: the PDF could not be written; opening the print dialog instead.', error);
-                busyWith('print', ui.print, printPage);
+                busyWith('print', ui.print, () => printPage(options.pages));
             }));
+    }
 
-        return true;
+    /**
+     * `pages` as the viewer keeps it: page numbers, 1-based, in order - or
+     * undefined for every page, which is also what a choice of every page in
+     * order comes to, so that one PDF serves both.
+     *
+     * @param {number[]|string} [pages]
+     * @returns {number[]|undefined}
+     */
+    function chosenPages(pages) {
+        if (pages === undefined || pages === null) return undefined;
+
+        const numbers = pageIndexes(paginated, pages).map(n => n + 1);
+        const everything = numbers.length === total && numbers.every((n, i) => n === i + 1);
+
+        return everything ? undefined : numbers;
     }
 
     /**
      * The report's PDF, written once for this viewer and shared by Download
      * and Print - the pages do not change while it is open. A write that
-     * failed is not kept, so the next ask tries again.
+     * failed, or was cancelled, is not kept, so the next ask tries again.
+     *
+     * Kept for one choice of pages at a time: printing pages 3 to 5 and then
+     * downloading the lot is two different files.
      */
     let pdfWritten = null;
 
-    function pdfBytes() {
-        if (!pdfWritten) {
-            pdfWritten = reportToVectorPDF(paginated, { title: paginated.name || undefined });
-            pdfWritten.catch(() => { pdfWritten = null; });
-        }
+    function pdfBytes({ pages, signal, onProgress } = {}) {
+        const key = pages ? pages.join(',') : 'all';
+        if (pdfWritten?.key === key) return pdfWritten.promise;
 
-        return pdfWritten;
+        const promise = reportToVectorPDF(paginated, {
+            title: paginated.name || undefined, pages, signal, onProgress
+        });
+
+        pdfWritten = { key, promise };
+        promise.catch(() => { if (pdfWritten?.promise === promise) pdfWritten = null; });
+
+        return promise;
     }
 
     /**
@@ -588,25 +672,45 @@ export function createViewer({ mount, paginated, title } = {}) {
      * already is. Handed the PDF, the dialog has nothing left to prepare, and
      * what is left is the dialog: which printer, how many copies.
      *
-     * @returns {Promise<void>} settles once the print dialog has been asked for
+     * This prints straight away. The Print button and ctrl+P ask which pages
+     * first (openPrintDialog), and then come here.
+     *
+     * @param {object} [options]
+     * @param {number[]|string} [options.pages] which pages, numbered as printed; all by default
+     * @param {AbortSignal} [options.signal] cancels writing the PDF between pages
+     * @param {(progress: object) => void} [options.onProgress] told after each page of the PDF
+     * @returns {Promise<void>} settles once the print dialog has been asked for;
+     *   rejects for pages the report does not have
      */
-    function printReport() {
-        return busyWith('print', ui.print, () => (canPrintPDF(view) ? printPDF() : printPage()));
+    function printReport(options = {}) {
+        let pages;
+
+        try {
+            pages = chosenPages(options.pages);
+        } catch (error) {
+            return Promise.reject(error);
+        }
+
+        return busyWith('print', ui.print,
+            () => (canPrintPDF(view) ? printPDF({ ...options, pages }) : printPage(pages)));
     }
 
     /** the frame the last PDF was printed from, kept until the next print: taking it away sooner can cancel the job */
     let printFrame = null;
 
     /** the report's PDF into a frame out of sight, and the frame's print; the page prints should any of it fail */
-    function printPDF() {
+    function printPDF(options) {
         const instead = (error) => {
+            /** cancelled: nothing to print, and nothing to fall back to */
+            if (isAbort(error)) return undefined;
+
             console.warn('report-studio: the PDF could not be printed; printing the page instead.', error);
             removePrintFrame();
-            return printPage();
+            return printPage(options.pages);
         };
 
-        return pdfBytes().then(bytes => new Promise((resolve) => {
-            if (destroyed) return resolve();
+        return pdfBytes(options).then(bytes => new Promise((resolve) => {
+            if (destroyed || options.signal?.aborted) return resolve();
 
             removePrintFrame();
 
@@ -659,11 +763,13 @@ export function createViewer({ mount, paginated, title } = {}) {
      * the print stylesheet reveals them all and drops the chrome.
      *
      * Search highlights are cleared first so they do not end up on paper.
+     *
+     * @param {number[]} [pages] page numbers, 1-based; all by default
      */
-    function printPage() {
+    function printPage(pages) {
         if (destroyed) return Promise.resolve();
 
-        drawAll();
+        drawAll(pages);
 
         /**
          * A picture still loading prints as a blank frame, and the print dialog
@@ -811,6 +917,243 @@ export function createViewer({ mount, paginated, title } = {}) {
     function onOutside(event) {
         if (menu.contains(event.target) || ui.exportOpen.contains(event.target)) return;
         closeExport({ refocus: false });
+    }
+
+    /* ---------------- the print dialog ---------------- */
+
+    /**
+     * Print, and Export's PDF, ask which pages first - all of them, the one on
+     * screen, or a range typed as "1-3, 5, 8-" - and then show the PDF being
+     * written, page by page, with a Cancel that stops it. A report of one page
+     * has nothing to choose, so it skips straight to printing.
+     *
+     * The range is read as it is typed, with the reader's own message under
+     * it, so "12" in a ten-page report says so before Print is pressed rather
+     * than after.
+     */
+    const pick = {
+        host: find('print-dialog'),
+        title: find('print-title'),
+        all: find('print-all'),
+        current: find('print-current'),
+        range: find('print-range-choice'),
+        rangeText: find('print-range'),
+        allNote: find('print-all-note'),
+        currentNote: find('print-current-note'),
+        note: find('print-note'),
+        progress: find('print-progress'),
+        bar: find('print-bar'),
+        fill: find('print-fill'),
+        status: find('print-status'),
+        cancel: find('print-cancel'),
+        confirm: find('print-confirm'),
+        close: find('print-close'),
+        backdrop: find('print-backdrop')
+    };
+
+    /** 'print' or 'pdf' while the dialog is open */
+    let pickMode = null;
+
+    /** the controller of the work the dialog is showing, while there is some */
+    let picking = null;
+
+    const pickOpen = () => Boolean(pick.host && !pick.host.hidden);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+    /**
+     * What the dialog has chosen.
+     *
+     * @returns {{pages?: number[], error?: string, empty?: boolean}} pages
+     *   undefined is every page
+     */
+    function picked() {
+        if (pick.current?.checked) return { pages: [index + 1] };
+        if (!pick.range?.checked) return {};
+
+        const typed = pick.rangeText.value.trim();
+        if (typed === '') return { empty: true };
+
+        try {
+            return { pages: parsePageRange(typed, total) };
+        } catch (error) {
+            return { error: error.message };
+        }
+    }
+
+    /** the note under the choices, and whether the choice can be confirmed */
+    function refreshPick() {
+        const choice = picked();
+        const count = choice.pages?.length ?? total;
+
+        let state = 'idle';
+        let note;
+
+        if (choice.error) {
+            state = 'error';
+            note = choice.error;
+        } else if (choice.empty) {
+            note = 'Type the pages, such as 1-3, 5 or 8- for page 8 to the end.';
+        } else if (pickMode === 'pdf') {
+            note = `Downloads ${reportFilename(paginated, 'pdf')}, ${plural(count, 'page')}.`;
+        } else {
+            note = count === total ? `Prints all ${plural(total, 'page')}.` : `Prints ${count} of ${total} pages.`;
+        }
+
+        pick.note.textContent = note;
+        pick.note.dataset.state = state;
+        pick.rangeText.setAttribute('aria-invalid', String(Boolean(choice.error)));
+        pick.confirm.disabled = Boolean(choice.error || choice.empty);
+    }
+
+    /**
+     * Opens the dialog.
+     *
+     * @param {'print'|'pdf'} [mode] print, or download the PDF
+     */
+    function openPrintDialog(mode = 'print') {
+        if (!pick.host) return mode === 'pdf' ? downloadPDF() : printReport();
+        if (pickOpen()) return undefined;
+
+        closeExport({ refocus: false });
+
+        pickMode = mode === 'pdf' ? 'pdf' : 'print';
+
+        pick.title.textContent = pickMode === 'pdf' ? 'Download PDF' : 'Print';
+        pick.confirm.textContent = pickMode === 'pdf' ? 'Download' : 'Print';
+        pick.allNote.textContent = plural(total, 'page');
+        pick.currentNote.textContent = `page ${index + 1}`;
+
+        showWorking(false);
+        refreshPick();
+        pick.host.hidden = false;
+
+        /** on the choice already made; on the field, if that choice is a range */
+        (pick.range.checked ? pick.rangeText : [pick.all, pick.current].find(r => r.checked) ?? pick.all).focus();
+
+        return undefined;
+    }
+
+    /**
+     * Closes the dialog, cancelling whatever it was waiting on.
+     * @param {object} [options]
+     * @param {boolean} [options.refocus] put the focus back on the button that opened it
+     */
+    function closePrintDialog({ refocus = true } = {}) {
+        if (!pickOpen()) return;
+
+        picking?.abort();
+        picking = null;
+
+        const opener = pickMode === 'pdf' ? ui.exportOpen : ui.print;
+
+        pick.host.hidden = true;
+        pickMode = null;
+        showWorking(false);
+
+        if (refocus && (pick.host.contains(doc.activeElement) || doc.activeElement === doc.body)) opener?.focus();
+    }
+
+    /** prints, or downloads, the pages chosen - the dialog showing how it goes until it is done */
+    function confirmPrintDialog() {
+        if (!pickOpen() || picking) return;
+
+        const choice = picked();
+
+        if (choice.error || choice.empty) {
+            pick.rangeText.focus();
+            return;
+        }
+
+        const pages = choice.pages;
+
+        /** printing the page has nothing to wait for that can be counted, so the dialog goes first */
+        if (pickMode === 'print' && !canPrintPDF(view)) {
+            closePrintDialog();
+            printReport({ pages });
+            return;
+        }
+
+        const controller = new AbortController();
+        const count = pages?.length ?? total;
+
+        picking = controller;
+        showWorking(true);
+        showProgress({ done: 0, total: count });
+
+        const options = { pages, signal: controller.signal, onProgress: showProgress };
+        const job = pickMode === 'pdf'
+            ? savePDF({ ...options, pages: chosenPages(pages) })
+            : printReport(options);
+
+        job.finally(() => {
+            if (picking !== controller) return;
+
+            picking = null;
+            closePrintDialog();
+        });
+    }
+
+    /** the choices give way to the progress while the PDF is written */
+    function showWorking(working) {
+        for (const field of [pick.all, pick.current, pick.range, pick.rangeText]) field.disabled = working;
+
+        pick.progress.hidden = !working;
+        pick.confirm.hidden = working;
+
+        if (working) pick.cancel.focus();
+    }
+
+    /** "Preparing page 12 of 340", and the bar under it */
+    function showProgress({ done, total: count, phase = 'pages' }) {
+        if (phase !== 'pages' || !pickOpen()) return;
+
+        const finishing = done >= count;
+
+        pick.status.textContent = finishing
+            ? (pickMode === 'pdf' ? 'Finishing the PDF…' : 'Opening the print dialog…')
+            : `Preparing page ${done + 1} of ${count}`;
+
+        pick.bar.setAttribute('aria-valuemax', String(count));
+        pick.bar.setAttribute('aria-valuenow', String(done));
+        pick.fill.style.width = `${count > 0 ? (done / count) * 100 : 100}%`;
+    }
+
+    /**
+     * The dialog's keys. Enter confirms from anywhere in it but a button,
+     * which Enter presses instead; Escape cancels, stopping the PDF if one is
+     * being written. Tab goes round inside it, as it would in a <dialog>.
+     */
+    function onPickKey(event) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closePrintDialog();
+            return;
+        }
+
+        if (event.key === 'Enter' && event.target?.tagName !== 'BUTTON') {
+            event.preventDefault();
+            event.stopPropagation();
+            confirmPrintDialog();
+            return;
+        }
+
+        if (event.key === 'Tab') {
+            const stops = [...pick.host.querySelectorAll('button, input')]
+                .filter(node => !node.disabled && !node.hidden && (node.type !== 'radio' || node.checked));
+            if (stops.length === 0) return;
+
+            const first = stops[0];
+            const last = stops.at(-1);
+
+            if (event.shiftKey && doc.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && doc.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
     }
 
     /**
@@ -1002,7 +1345,31 @@ export function createViewer({ mount, paginated, title } = {}) {
         else ui.current.value = String(index + 1);
     });
 
-    ui.print?.addEventListener('click', printReport);
+    /** Print as a person asks for it: which pages first, unless there is only one */
+    const requestPrint = () => (total > 1 ? openPrintDialog('print') : printReport());
+
+    ui.print?.addEventListener('click', requestPrint);
+
+    if (pick.host) {
+        pick.host.addEventListener('keydown', onPickKey);
+        pick.confirm.addEventListener('click', confirmPrintDialog);
+        pick.cancel.addEventListener('click', () => closePrintDialog());
+        pick.close.addEventListener('click', () => closePrintDialog());
+
+        /** a stray click beside the dialog closes it, but does not throw away a PDF half written */
+        pick.backdrop.addEventListener('click', () => { if (!picking) closePrintDialog(); });
+
+        for (const radio of [pick.all, pick.current, pick.range]) radio.addEventListener('change', refreshPick);
+
+        /** typing a range, or going to type one, is choosing Range */
+        const toRange = () => {
+            if (!pick.range.checked) pick.range.checked = true;
+            refreshPick();
+        };
+
+        pick.rangeText.addEventListener('input', toRange);
+        pick.rangeText.addEventListener('focus', toRange);
+    }
     ui.exportOpen.addEventListener('click', () => {
         if (menu && !menu.hidden) closeExport();
         else openExport();
@@ -1054,6 +1421,17 @@ export function createViewer({ mount, paginated, title } = {}) {
 
     /** paging keys, as long as the user is not typing in the search box */
     const onKeyDown = (event) => {
+        /**
+         * The print dialog owns the keyboard while it is open: its own keys
+         * are handled on it, and nothing here pages the report behind it.
+         * Escape is caught here too, for when the focus has left it.
+         */
+        if (pickOpen()) {
+            if (event.key === 'Escape') { event.preventDefault(); closePrintDialog(); }
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') event.preventDefault();
+            return;
+        }
+
         /** while the export menu is open it owns the keyboard, bar Escape */
         if (menu && !menu.hidden) {
             if (event.key === 'Escape') { event.preventDefault(); closeExport(); }
@@ -1078,11 +1456,11 @@ export function createViewer({ mount, paginated, title } = {}) {
          * the report's PDF where it can, which is far quicker for a long
          * report, and clears the search highlights where it prints the page,
          * so they do not end up on paper the way the browser's own shortcut
-         * would leave them.
+         * would leave them. It asks which pages first, as the button does.
          */
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
             event.preventDefault();
-            printReport();
+            requestPrint();
             return;
         }
 
@@ -1121,9 +1499,11 @@ export function createViewer({ mount, paginated, title } = {}) {
     /**
      * The browser's own print - its menu, or a print started by the host
      * rather than through printReport - finds only the page on screen in
-     * the document, so it gets every page drawn the moment it starts.
+     * the document, so it gets every page drawn the moment it starts. A
+     * print of chosen pages has drawn its own already, and keeps them.
      */
-    view.addEventListener('beforeprint', drawAll);
+    const onBeforePrint = () => { if (!drawn) drawAll(); };
+    view.addEventListener('beforeprint', onBeforePrint);
 
     /**
      * The listeners above are on the viewer's own document and window, which
@@ -1137,8 +1517,10 @@ export function createViewer({ mount, paginated, title } = {}) {
         doc.removeEventListener('keydown', onKeyDown);
         view.removeEventListener('resize', onResize);
         view.removeEventListener('afterprint', onAfterPrint);
-        view.removeEventListener('beforeprint', drawAll);
+        view.removeEventListener('beforeprint', onBeforePrint);
         destroyed = true;
+        picking?.abort();
+        picking = null;
         removePrintFrame();
 
         /** the viewer built everything in here, so it takes it all away again */
@@ -1163,8 +1545,11 @@ export function createViewer({ mount, paginated, title } = {}) {
         openExport,
         closeExport,
         confirmExport,
+        openPrintDialog,
+        closePrintDialog,
         destroy,
         get exportOpen() { return menu ? !menu.hidden : false; },
+        get printDialogOpen() { return pickOpen(); },
         setZoom,
         zoomIn: () => stepZoom(1),
         zoomOut: () => stepZoom(-1),
