@@ -167,8 +167,22 @@ export function designZones(layout) {
     }
 
     if (byType.detail) {
-        zones.push(wide('detail', detail.top + headHeight,
-            Math.max(detail.height - headHeight - footHeight, 0), byType.detail));
+        const room = Math.max(detail.height - headHeight - footHeight, 0);
+        const zone = wide('detail', detail.top + headHeight, room, byType.detail);
+
+        /**
+         * A sheet of labels draws its detail band once per label, at the
+         * label's size (modes.js) - so that is the size it is designed at.
+         * Designed across the whole page, an address laid out to fill it would
+         * be cut off on every label it printed on.
+         */
+        const label = labelSize(layout);
+        if (label) {
+            zone.width = Math.min(label.width, width);
+            zone.height = Math.min(label.height, room);
+        }
+
+        zones.push(zone);
     }
 
     if (byType.groupFooter) {
@@ -184,6 +198,23 @@ export function designZones(layout) {
     }
 
     return zones;
+}
+
+
+/**
+ * The label a labels layout prints its detail band on, or null for any other
+ * layout - or one whose size is not a size yet, which validate.js reports.
+ *
+ * @param {object} layout
+ * @returns {{width: number, height: number}|null}
+ */
+function labelSize(layout) {
+    if (layout?.mode !== 'labels') return null;
+
+    const width = Number(layout.labels?.width);
+    const height = Number(layout.labels?.height);
+
+    return width > 0 && height > 0 ? { width, height } : null;
 }
 
 

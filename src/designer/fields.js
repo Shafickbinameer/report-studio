@@ -14,6 +14,8 @@
 import { levelsOf } from '../engine/tables.js';
 import { setGroupBy } from './grouping.js';
 import { formatValue, DATE_PATTERNS, CURRENCY_SYMBOLS } from '../engine/format.js';
+import { parseExpression } from '../engine/calculate.js';
+import { LAYOUT_MODES, PARAM_TYPES } from '../engine/validate.js';
 
 
 /**
@@ -61,7 +63,7 @@ const TEXT_ALIGNMENTS = [
     { label: 'Justify', value: 'justify', icon: 'alignJustify' }
 ];
 
-const IMAGE_FITS = [
+export const IMAGE_FITS = [
     { label: 'Fit inside', value: 'contain' },
     { label: 'Fill and crop', value: 'cover' },
     { label: 'Stretch', value: 'fill' }
@@ -134,6 +136,10 @@ function maxRuleWidth(item) {
  * What a table column carries (spec 3.3). The same descriptor shape again, read
  * and written against the column object rather than the item - which is all
  * readField and writeField need, since they walk a path on whatever they get.
+ *
+ * Every field a column can have, whether or not it is drawn: the rail finds
+ * the descriptor for a control here by its key. Which of them a given column
+ * shows is columnFields' to say.
  */
 export const COLUMN_FIELDS = [
     { key: 'field', label: 'Field', type: 'text', half: true },
@@ -145,8 +151,184 @@ export const COLUMN_FIELDS = [
         hint: 'Blank shows the field as it is. A calculation - {qty} * {price}, ' +
             'round({amount} * 0.18, 2), percentage({amount}) - is worked out for ' +
             "each row and saved under this column's field"
-    }
+    },
+    {
+        /**
+         * Text is what a column is unless it says otherwise, so choosing Text
+         * takes the key off rather than writing the default down. It rebuilds
+         * the card, since only a picture has a fit to choose.
+         */
+        key: 'type', label: 'Shows', type: 'choice', half: true, rebuilds: true,
+        options: [
+            { value: 'text', label: 'Text' },
+            { value: 'image', label: 'Image' }
+        ],
+        hint: "Image prints each row's value as a picture: a URL or a data: URI",
+        read: (column) => column.type === 'image' ? 'image' : 'text',
+        write: (column, value) => setOptional(column, 'type', value === 'image' ? 'image' : undefined)
+    },
+    {
+        key: 'fit', label: 'Fit', type: 'choice', options: IMAGE_FITS, half: true,
+        read: (column) => column.fit ?? 'contain',
+        write: (column, value) => setOptional(column, 'fit', value === 'contain' ? undefined : value)
+    },
+    conditionField('The whole column - heading and every cell - is left out when this ' +
+        'does not hold, such as showDiscount or discount > 0. Blank always prints it')
 ];
+
+
+/**
+ * The column fields a column shows: all of them, but the picture's fit only
+ * once the column prints pictures - a fit on a column of words would be a
+ * control that does nothing.
+ *
+ * @param {object} column
+ * @returns {object[]}
+ */
+export function columnFields(column) {
+    return COLUMN_FIELDS.filter(field => field.key !== 'fit' || column?.type === 'image');
+}
+
+
+/* ---------------- when and where an item prints ---------------- */
+
+
+/**
+ * Sets a key, or takes it off when the value is undefined - for the properties
+ * whose default is their absence. A layout written by the rail then reads like
+ * one written by hand: `showOn` appears only on the item that is not on every
+ * page, and an item that was never kept with anything says nothing about it.
+ *
+ * @param {object} target mutated in place
+ * @param {string} key
+ * @param {*} value undefined to remove the key
+ * @returns {boolean} whether anything changed
+ */
+function setOptional(target, key, value) {
+    if (value === undefined) {
+        if (!(key in target)) return false;
+
+        delete target[key];
+        return true;
+    }
+
+    if (target[key] === value) return false;
+
+    target[key] = value;
+    return true;
+}
+
+
+/**
+ * What is wrong with a condition, in the validator's own words, or null when
+ * nothing is - an empty one included, which means "always". The rail shows it
+ * under the box while the condition is being typed, where the toast in the
+ * corner would be one more place to look.
+ *
+ * @param {*} text
+ * @returns {string|null}
+ */
+export function conditionError(text) {
+    if (text == null || String(text).trim() === '') return null;
+
+    return parseExpression(String(text)).error ?? null;
+}
+
+
+/**
+ * A `visibleWhen` box, for an item or a column. Blank takes the key off; any
+ * other text is written as typed, as a calculation is, so the layout says what
+ * the box says and the validator names what is wrong - `check` puts that
+ * under the box as well.
+ *
+ * @param {string} hint
+ * @returns {object} a field
+ */
+function conditionField(hint) {
+    return {
+        key: 'visibleWhen', label: 'Show when', type: 'text', hint,
+        check: conditionError,
+        read: (target) => target.visibleWhen ?? '',
+        write: (target, value) =>
+            setOptional(target, 'visibleWhen', value.trim() === '' ? undefined : value)
+    };
+}
+
+
+/**
+ * A switch whose off is the property's absence, as every one of the engine's
+ * keep options is.
+ */
+function flag(key, label, hint) {
+    return {
+        key, label, type: 'toggle', hint,
+        read: (target) => target[key] === true,
+        write: (target, on) => setOptional(target, key, on ? true : undefined)
+    };
+}
+
+
+/**
+ * Which pages an item prints on. Named for what the person printing sees
+ * rather than the file's words - "notFirst" is a key, "All but the first" is
+ * a page.
+ */
+export const SHOW_ON_CHOICES = [
+    { value: 'all', label: 'Every page' },
+    { value: 'first', label: 'First page only' },
+    { value: 'last', label: 'Last page only' },
+    { value: 'notFirst', label: 'All but the first' },
+    { value: 'notLast', label: 'All but the last' }
+];
+
+
+/**
+ * When and where an item prints: on a condition, on some pages and not
+ * others, and kept with what follows it or in one piece.
+ *
+ * Drawn at the bottom of the rail, after everything about how the item looks
+ * (`bottom`). These are what a report needs once it is otherwise finished -
+ * the address only some customers have, the "Continued" line that is not on
+ * the last page - and the rail is read top down by somebody styling the item.
+ *
+ * @param {object} item
+ * @returns {object} a section
+ */
+function printingSection(item) {
+    return {
+        title: 'Printing',
+        bottom: true,
+        fields: [
+            conditionField('Blank always prints it. A condition on the data - ' +
+                'header.withAddress, total > 0 - prints it only when that holds, ' +
+                'and the space it leaves in the detail band closes up'),
+            {
+                key: 'showOn', label: 'Print on', type: 'choice', options: SHOW_ON_CHOICES,
+                hint: 'Which pages it prints on. Mostly for a page header or footer: ' +
+                    '"Continued" on all but the last, a signature on the last',
+                read: (target) => target.showOn ?? 'all',
+                write: (target, value) =>
+                    setOptional(target, 'showOn', value === 'all' ? undefined : value)
+            },
+            flag('keepWithNext', 'Keep with next',
+                'Never ends a page: when what follows will not fit under it, both ' +
+                'move to the next page - for a heading over a table'),
+            ...(item.type === 'table' ? [flag('keepTogether', 'Keep on one page',
+                'A table that fits on one page starts a new page rather than ' +
+                'being split over two')] : [])
+        ]
+    };
+}
+
+
+/**
+ * A grouped table's *Summary only*: its group footers alone, one line per
+ * group, and none of the rows. Drawn in the table's Grouping section rather
+ * than with its other properties, since it means nothing until the table is
+ * grouped - but bound like any other field, so allFields lists it.
+ */
+export const TABLE_SUMMARY = flag('summary', 'Summary only',
+    'Print one line per group: the group footers only');
 
 
 /**
@@ -195,7 +377,8 @@ export function fieldsFor(item) {
                         hint: 'Leave a box unfilled to frame what is behind it'
                     }
                 ]
-            }
+            },
+            printingSection(item)
         ];
     }
 
@@ -221,7 +404,8 @@ export function fieldsFor(item) {
                     }
                 ]
             },
-            box
+            box,
+            printingSection(item)
         ];
     }
 
@@ -242,7 +426,8 @@ export function fieldsFor(item) {
                     },
                     { key: 'style.color', label: 'Colour', type: 'color' }
                 ]
-            }
+            },
+            printingSection(item)
         ];
     }
 
@@ -314,7 +499,8 @@ export function fieldsFor(item) {
                     }),
                     { key: 'style.borderColor', label: 'Border colour', type: 'color' }
                 ]
-            }
+            },
+            printingSection(item)
         ];
     }
 
@@ -323,7 +509,9 @@ export function fieldsFor(item) {
             title: 'Content',
             fields: [{
                 key: 'value', label: 'Value', type: 'textarea',
-                hint: 'Placeholders in braces: {customer.name}, {page}, {sum(amount)}'
+                hint: 'Placeholders in braces: {customer.name}, {page}, {sum(amount)}, ' +
+                    'a parameter {param.name}, a page total {pageTotal(amount)}, ' +
+                    'or a formula {= if(total > 1000, "High", "Low")}'
             }]
         },
         box,
@@ -337,7 +525,8 @@ export function fieldsFor(item) {
                 { key: 'style.align', label: 'Align', type: 'choice', options: TEXT_ALIGNMENTS, half: true, segmented: true },
                 { key: 'style.color', label: 'Colour', type: 'color' }
             ]
-        }
+        },
+        printingSection(item)
     ];
 }
 
@@ -696,6 +885,256 @@ function marginFields(layout) {
 }
 
 
+/* ---------------- what the layout prints ---------------- */
+
+
+/**
+ * What a label is drawn at until somebody measures their sheet: the figure the
+ * engine's own examples use, a little under a third of an A4's width.
+ */
+export const DEFAULT_LABEL = { width: 240, height: 120 };
+
+
+/** which of the three a layout is; no `mode` is a report */
+export function modeOf(layout) {
+    return LAYOUT_MODES.includes(layout?.mode) ? layout.mode : 'report';
+}
+
+
+/**
+ * Makes a layout a report, a sheet of labels or a letter per record.
+ *
+ * A report is the default and is written as no `mode` at all. A sheet of
+ * labels cannot print without a label size - validate.js refuses one - so
+ * choosing Labels for a layout that has none gives it one to start from.
+ * The size is kept when the layout goes back to being a report, so changing
+ * one's mind and back does not lose a sheet somebody measured.
+ *
+ * @param {object} layout mutated in place
+ * @param {string} value
+ * @returns {boolean} whether anything changed
+ */
+export function setMode(layout, value) {
+    const mode = LAYOUT_MODES.includes(value) ? value : 'report';
+    if (modeOf(layout) === mode && (mode !== 'report' || !('mode' in layout))) return false;
+
+    if (mode === 'report') {
+        delete layout.mode;
+        return true;
+    }
+
+    layout.mode = mode;
+
+    if (mode === 'labels' && (layout.labels == null || typeof layout.labels !== 'object')) {
+        layout.labels = { ...DEFAULT_LABEL };
+    }
+
+    return true;
+}
+
+
+const MODE = {
+    key: 'mode', label: 'Prints', type: 'choice', rebuilds: true,
+    options: [
+        { value: 'report', label: 'A report' },
+        { value: 'labels', label: 'Labels, one per record' },
+        { value: 'letter', label: 'A letter per record' }
+    ],
+    hint: 'Labels draws the detail band once per record, across and down the ' +
+        'sheet. A letter prints every band afresh for each record',
+    read: (layout) => modeOf(layout),
+    write: (layout, value) => setMode(layout, value)
+};
+
+
+/**
+ * The label sheet. The size is the label's, and is what the detail band is
+ * drawn at; how many go across and down is worked out from the page unless it
+ * is given, so those two are blank-able, as is the count of labels to skip on
+ * a sheet that is already partly used.
+ *
+ * @returns {object[]}
+ */
+function labelFields() {
+    const whole = { min: 1, step: 1, integer: true, optional: true, placeholder: 'auto' };
+
+    return [
+        num('labels.width', 'Label width', { min: 1 }),
+        num('labels.height', 'Label height', { min: 1 }),
+        num('labels.gapX', 'Gap across', { min: 0, optional: true, placeholder: '0' }),
+        num('labels.gapY', 'Gap down', { min: 0, optional: true, placeholder: '0' }),
+        num('labels.across', 'Across', {
+            ...whole,
+            hint: 'Labels in a row. Blank fits as many as the page has room for'
+        }),
+        num('labels.down', 'Down', {
+            ...whole,
+            hint: 'Rows of labels on a sheet. Blank fits as many as the page has room for'
+        }),
+        num('labels.skip', 'Skip', {
+            min: 0, step: 1, integer: true, optional: true, placeholder: '0',
+            hint: 'Labels to leave blank at the start of the first sheet, ' +
+                'for a sheet that is already partly used'
+        })
+    ];
+}
+
+
+/* ---------------- parameters ---------------- */
+
+
+/** what a parameter can hold, as the rail names them */
+const PARAM_TYPE_CHOICES = PARAM_TYPES.map(value => ({
+    value,
+    label: { text: 'Text', number: 'Number', date: 'Date' }[value] ?? value
+}));
+
+
+/** a parameter's type, text when it does not say */
+function paramTypeOf(param) {
+    return PARAM_TYPES.includes(param?.type) ? param.type : 'text';
+}
+
+
+/**
+ * Changes a parameter's type, and its default with it where the default can
+ * be read as the new type - "12" becomes 12 for a number - and takes off a
+ * default that cannot, rather than leave a number parameter defaulting to a
+ * word.
+ *
+ * @param {object} param mutated in place
+ * @param {string} value
+ * @returns {boolean} whether anything changed
+ */
+function setParamType(param, value) {
+    const type = PARAM_TYPES.includes(value) ? value : 'text';
+    if (paramTypeOf(param) === type && (type !== 'text' || !('type' in param))) return false;
+
+    if (type === 'text') delete param.type;
+    else param.type = type;
+
+    if (param.default !== undefined) {
+        if (type === 'number') {
+            const number = Number(param.default);
+            if (param.default === '' || !Number.isFinite(number)) delete param.default;
+            else param.default = number;
+        } else if (typeof param.default !== 'string') {
+            param.default = String(param.default);
+        }
+    }
+
+    return true;
+}
+
+
+/**
+ * What a parameter carries: a name, which is what `{param.name}` reads, a
+ * label for whoever is asked for it, a type and a default. The default's box
+ * follows the type - a number box for a number - so the rail is rebuilt when
+ * the type changes.
+ *
+ * @param {object} param
+ * @returns {object[]} fields, read and written against the parameter
+ */
+export function paramFields(param) {
+    const type = paramTypeOf(param);
+
+    const fallback = type === 'number'
+        ? num('default', 'Default', { optional: true, step: 'any' })
+        : {
+            key: 'default', label: 'Default', type: 'text', half: true,
+            ...(type === 'date' ? { placeholder: 'yyyy-MM-dd' } : {}),
+            write: (target, value) => setOptional(target, 'default', value === '' ? undefined : value)
+        };
+
+    return [
+        {
+            key: 'name', label: 'Name', type: 'text', half: true,
+            hint: 'Read in the report as {param.name}: letters, digits and _'
+        },
+        {
+            key: 'label', label: 'Label', type: 'text', half: true,
+            hint: 'What the person printing the report is asked for',
+            write: (target, value) => setOptional(target, 'label', value === '' ? undefined : value)
+        },
+        {
+            key: 'type', label: 'Type', type: 'choice', options: PARAM_TYPE_CHOICES,
+            half: true, rebuilds: true,
+            read: (target) => paramTypeOf(target),
+            write: (target, value) => setParamType(target, value)
+        },
+        {
+            ...fallback,
+            hint: 'What it prints when nobody chooses a value'
+        }
+    ];
+}
+
+
+/**
+ * The values a preview is run with, from what was typed into the rail's
+ * Preview with boxes: only the layout's own parameters, only the ones given a
+ * value - a blank box means "the default", which the engine supplies - and a
+ * number parameter's value as a number, so `{= param.limit * 2}` previews as
+ * it will print.
+ *
+ * @param {object} layout
+ * @param {object} typed what each box holds, by parameter name
+ * @returns {object} `buildPages`' `params`
+ */
+export function paramValues(layout, typed) {
+    const values = {};
+
+    for (const param of Array.isArray(layout?.params) ? layout.params : []) {
+        const text = typed?.[param?.name];
+        if (text == null || String(text).trim() === '') continue;
+
+        if (paramTypeOf(param) === 'number') {
+            const number = Number(text);
+            if (Number.isFinite(number)) values[param.name] = number;
+        } else {
+            values[param.name] = String(text);
+        }
+    }
+
+    return values;
+}
+
+
+/**
+ * Adds a parameter, named so as not to collide with one already there.
+ * @param {object} layout mutated in place
+ * @returns {object} the new parameter
+ */
+export function addParam(layout) {
+    if (!Array.isArray(layout.params)) layout.params = [];
+
+    const taken = new Set(layout.params.map(p => p?.name));
+    let n = layout.params.length + 1;
+    while (taken.has(`param${n}`)) n++;
+
+    const param = { name: `param${n}` };
+    layout.params.push(param);
+    return param;
+}
+
+
+/**
+ * Takes a parameter out, and the list with it when it was the last - an empty
+ * `params` says nothing, so it is not written.
+ * @param {object} layout mutated in place
+ * @param {number} index
+ * @returns {boolean} whether there was such a parameter
+ */
+export function removeParam(layout, index) {
+    if (!Array.isArray(layout.params) || !(index >= 0 && index < layout.params.length)) return false;
+
+    layout.params.splice(index, 1);
+    if (layout.params.length === 0) delete layout.params;
+    return true;
+}
+
+
 /**
  * The report's own properties - what the rail shows when no item is selected.
  *
@@ -714,18 +1153,28 @@ export function reportFields(layout) {
      */
     if (!layout) return [];
 
+    const mode = modeOf(layout);
+
     return [
         {
             title: 'Report',
             fields: [
                 { key: 'name', label: 'Name', type: 'text' },
+                MODE,
                 {
-                    key: 'dataset', label: 'Dataset', type: 'text', nullable: true,
-                    hint: 'The key in the data object that drives the rows, ' +
-                        'for every table that does not name its own'
+                    key: 'dataset', label: mode === 'report' ? 'Dataset' : 'Records', type: 'text', nullable: true,
+                    hint: mode === 'report'
+                        ? 'The key in the data object that drives the rows, ' +
+                            'for every table that does not name its own'
+                        : `The list in the data to print one ${mode === 'labels' ? 'label' : 'letter'} ` +
+                            'for each record of. A record\'s fields are read as {name}'
                 }
             ]
         },
+        ...(mode === 'labels' ? [{
+            title: 'Labels',
+            fields: labelFields()
+        }] : []),
         {
             title: 'Page',
             fields: pageFields(layout)
@@ -804,9 +1253,13 @@ export function allReportFields(layout) {
 }
 
 
-/** every field of every section, flat */
+/**
+ * Every field of every section, flat - and the ones drawn in a section of the
+ * panel's own, which are bound the same way: a grouped table's Summary only.
+ */
 export function allFields(item) {
-    return fieldsFor(item).flatMap(section => section.fields);
+    const drawn = fieldsFor(item).flatMap(section => section.fields);
+    return item?.type === 'table' ? [...drawn, TABLE_SUMMARY] : drawn;
 }
 
 
@@ -876,6 +1329,12 @@ export function clearField(item, field) {
     const path = pathOf(field.key);
     const last = path.pop();
 
+    return clearPath(item, path, last);
+}
+
+
+/** takes `last` off the object at `path`, saying whether there was one to take */
+function clearPath(item, path, last) {
     let node = item;
     for (const step of path) {
         if (node?.[step] == null || typeof node[step] !== 'object') return false;
@@ -913,6 +1372,13 @@ export function writeField(item, field, raw) {
     const path = pathOf(field.key);
     const last = path.pop();
 
+    /**
+     * An optional number emptied is a request to take it off - a label sheet
+     * with no `across` works the count out from the page - so null here is
+     * the key removed, not written.
+     */
+    if (value === null && field.optional) return clearPath(item, path, last);
+
     let node = item;
     for (const step of path) {
         if (node[step] == null || typeof node[step] !== 'object') node[step] = {};
@@ -933,10 +1399,13 @@ function coerce(field, raw) {
     if (field.type === 'toggle') return Boolean(raw);
 
     if (field.type === 'number') {
-        if (raw === '' || raw === null || raw === undefined) return undefined;
+        if (raw === '' || raw === null || raw === undefined) return field.optional ? null : undefined;
 
-        const value = Number(raw);
-        if (!Number.isFinite(value)) return undefined;
+        const typed = Number(raw);
+        if (!Number.isFinite(typed)) return undefined;
+
+        /** a count of labels is a whole number; 2.5 across is not a sheet */
+        const value = field.integer ? Math.round(typed) : typed;
 
         const floored = field.min != null ? Math.max(value, field.min) : value;
 

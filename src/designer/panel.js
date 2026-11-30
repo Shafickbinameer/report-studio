@@ -19,7 +19,8 @@
 
 import {
     fieldsFor, allFields, reportFields, allReportFields,
-    COLUMN_FIELDS, readField, writeField, clearField
+    COLUMN_FIELDS, columnFields, TABLE_SUMMARY, paramFields,
+    readField, writeField, clearField
 } from './fields.js';
 import { BAND_NOTES, hasBand, findBand, railBands } from './structure.js';
 import {
@@ -93,9 +94,18 @@ const PLUS = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none"
  * @returns {string} markup
  */
 export function drawPanel(item, layout = null) {
+    /**
+     * A section that asks to be last - Printing, which is about when the item
+     * prints rather than how it looks - goes after the panel's own sections
+     * too, at the foot of the rail.
+     */
+    const list = fieldsFor(item);
+    const top = list.filter(section => !section.bottom);
+    const bottom = list.filter(section => section.bottom);
+
     return `
     ${panelHead(item.type, item.id, icon(item.type))}
-    ${sections(item, fieldsFor(item))}
+    ${sections(item, top)}
     ${item.type === 'text' ? `
         <section class="dz-section">
             ${sectionHead('Format')}
@@ -117,7 +127,8 @@ export function drawPanel(item, layout = null) {
             </div>
         </section>` : ''}
     ${item.type === 'table' ? grouping(item, layout) : ''}
-    ${item.type === 'table' ? columns(item, layout) : ''}`;
+    ${item.type === 'table' ? columns(item, layout) : ''}
+    ${sections(item, bottom)}`;
 }
 
 
@@ -145,9 +156,14 @@ function grouping(table, layout) {
         ? groupedTables(layout).filter(g => g.table !== table.id)
         : [];
 
+    /**
+     * Summary only is the table's, not a level's - it prints every level's
+     * footers and no rows - so it heads the section, above the levels.
+     */
     return `
     <section class="dz-section dz-bands dz-grouping">
         ${sectionHead('Grouping')}
+        ${control(table, TABLE_SUMMARY)}
         ${levels.map((level, n) => groupLevel(scope, table, level, n, levels.length)).join('')}
         ${levels.length < MAX_GROUP_LEVELS ? `
             <button type="button" class="dz-add-row" data-action="add-group-level"
@@ -258,6 +274,13 @@ function levelOptions(level, n) {
         <input type="checkbox" id="${id}-page" data-group-option="newPage" data-level="${n}"
                ${level?.newPage === true ? 'checked' : ''}>
         <p class="dz-hint">Every group but the first starts at the top of a page</p>
+    </div>
+    <div class="dz-field dz-field-toggle">
+        <label for="${id}-keep">Keep each group on one page</label>
+        <input type="checkbox" id="${id}-keep" data-group-option="keepTogether" data-level="${n}"
+               ${level?.keepTogether === true ? 'checked' : ''}>
+        <p class="dz-hint">A group that would be split by a page break starts the next page
+            instead, when it fits on one</p>
     </div>`;
 }
 
@@ -298,13 +321,86 @@ export function drawManyPanel(items) {
 /**
  * The rail with nothing selected: the report itself.
  * @param {object} layout
+ * @param {object} [previewParams] what each parameter is previewed with, by
+ *   name, as typed - the designer's, not the layout's
  * @returns {string} markup
  */
-export function drawReportPanel(layout) {
+export function drawReportPanel(layout, previewParams = {}) {
     return `
     ${panelHead('report', layout.name ?? 'Untitled', icon('open'))}
     ${sections(layout, reportFields(layout))}
+    ${parameters(layout, previewParams)}
     ${bands(layout)}`;
+}
+
+
+/**
+ * The report's parameters, a row each that opens as a column does: what it is
+ * called, what it holds and what it prints when nobody says. Adding one is the
+ * + on the section's title.
+ *
+ * Each also has a box for the value the designer's own preview runs with. It
+ * is not part of the layout - a report is not saved with somebody's test date
+ * in it - so it is bound to nothing on the file, only handed to the preview.
+ *
+ * @param {object} layout
+ * @param {object} previewParams
+ * @returns {string} markup
+ */
+function parameters(layout, previewParams) {
+    const list = Array.isArray(layout.params) ? layout.params : [];
+
+    const add = `
+        <button type="button" class="dz-icon" data-action="add-param"
+                title="Add a parameter" aria-label="Add a parameter">${PLUS}</button>`;
+
+    const markup = `
+    <section class="dz-section dz-columns dz-params">
+        ${sectionHead('Parameters', add)}
+        ${list.length ? '' : `
+            <p class="dz-hint">Values chosen when the report is printed - a date, a
+                branch, a heading - and printed with {param.name}</p>`}
+        ${list.map((param, index) => `
+            <details class="dz-column dz-param" data-param-index="${index}"${isOpen(layout, param) ? ' open' : ''}>
+                <summary class="dz-column-head">
+                    <span class="dz-column-caret" aria-hidden="true"></span>
+                    <span class="dz-column-number">${index + 1}</span>
+                    <span class="dz-column-name">${esc(param?.name ?? '')}</span>
+                    <span class="dz-column-width">${esc(param?.type ?? 'text')}</span>
+                    <button type="button" class="dz-icon"
+                            data-action="remove-param" data-index="${index}"
+                            title="Remove this parameter"
+                            aria-label="Remove parameter ${index + 1}">&times;</button>
+                </summary>
+                <div class="dz-column-body">
+                ${paramFields(param).map(field =>
+                    control(param, field, String(index), 'param')).join('')}
+                <div class="dz-field dz-field-text is-half">
+                    <label class="dz-label" for="dz-param-preview-${index}">Preview with</label>
+                    <input type="text" id="dz-param-preview-${index}"
+                           data-param-preview="${esc(param?.name ?? '')}"
+                           value="${esc(previewParams?.[param?.name] ?? '')}"
+                           placeholder="the default" spellcheck="false">
+                    <p class="dz-hint">What the designer's preview prints for it. Not saved with the report</p>
+                </div>
+                </div>
+            </details>`).join('')}
+    </section>`;
+
+    drawnTables.add(layout);
+    return markup;
+}
+
+
+/** a parameter's closed row, kept saying what the parameter now is */
+function summariseParam(node, param) {
+    if (!node) return;
+
+    const name = node.querySelector('.dz-column-name');
+    const type = node.querySelector('.dz-column-width');
+
+    if (name) name.textContent = param.name ?? '';
+    if (type) type.textContent = param.type ?? 'text';
 }
 
 
@@ -367,11 +463,23 @@ function highlightButton(rules, action, index) {
 }
 
 
-function control(target, field, extra = '') {
+/**
+ * One field's control.
+ *
+ * @param {object} target what the field is read from
+ * @param {object} field
+ * @param {string} [extra] the place of the column or parameter it belongs to
+ * @param {'column'|'param'} [scope] which list `extra` is a place in: the
+ *   control carries it as `data-column` or `data-param`, so the edit is put on
+ *   that one rather than on the item or the report
+ * @returns {string} markup
+ */
+function control(target, field, extra = '', scope = 'column') {
     const value = readField(target, field);
-    const id = `dz-f-${field.key.replace(/\./g, '-')}${extra ? `-${extra}` : ''}`;
+    const id = `dz-f-${field.key.replace(/\./g, '-')}${extra
+        ? `-${scope === 'column' ? '' : `${scope}-`}${extra}` : ''}`;
     const bind = extra
-        ? `data-field="${esc(field.key)}" data-column="${esc(extra)}"`
+        ? `data-field="${esc(field.key)}" data-${scope}="${esc(extra)}"`
         : `data-field="${esc(field.key)}"`;
 
     /**
@@ -412,12 +520,39 @@ function control(target, field, extra = '') {
            </span>`
         : input(id, bind, field, value);
 
+    /**
+     * A field that can say what is wrong with what was typed - a condition
+     * that does not parse - says it under the box, and keeps saying it while
+     * the box is left, unlike the hint: it is about this value, not the field.
+     */
+    const problem = field.check ? field.check(value) : null;
+
     return `
     <div class="dz-field dz-field-${field.type}${half ? ' is-half' : ''}">
         ${label}
         ${box}
         ${field.hint ? `<p class="dz-hint">${esc(field.hint)}</p>` : ''}
+        ${field.check ? `<p class="dz-parse-error" data-check-for="${esc(field.key)}"
+            aria-live="polite"${problem ? '' : ' hidden'}>${esc(problem ?? '')}</p>` : ''}
     </div>`;
+}
+
+
+/**
+ * Puts a field's problem under its box, or takes it away.
+ * @param {Element} node the field's control
+ * @param {object} field
+ * @param {*} value what the field now holds
+ */
+function showCheck(node, field, value) {
+    if (!field.check) return;
+
+    const line = node.closest?.('.dz-field')?.querySelector('[data-check-for]');
+    if (!line) return;
+
+    const problem = field.check(value);
+    line.textContent = problem ?? '';
+    line.hidden = !problem;
 }
 
 
@@ -475,7 +610,7 @@ function input(id, bind, field, value) {
 
         case 'text':
             return `<input type="text" id="${id}" ${bind}
-                value="${esc(value ?? '')}" spellcheck="false">`;
+                value="${esc(value ?? '')}" spellcheck="false"${placeholder(field)}>`;
 
         /**
          * A number can be shown and not be editable - a margin switched off
@@ -487,8 +622,17 @@ function input(id, bind, field, value) {
                 value="${esc(value ?? '')}"
                 ${field.min != null ? `min="${field.min}"` : ''}
                 ${field.max != null ? `max="${field.max}"` : ''} step="${field.step ?? 1}"
-                ${field.disabled ? 'disabled' : ''}>`;
+                ${field.disabled ? 'disabled' : ''}${placeholder(field)}>`;
     }
+}
+
+
+/**
+ * What an empty box stands for, where that is something - "auto" for a count
+ * of labels worked out from the page, the pattern a date is typed in.
+ */
+function placeholder(field) {
+    return field.placeholder != null ? ` placeholder="${esc(field.placeholder)}"` : '';
 }
 
 
@@ -675,7 +819,10 @@ function showHex(node, value) {
  */
 const openColumns = new WeakMap();
 
-/** tables whose columns have been drawn at least once */
+/**
+ * Tables whose columns have been drawn at least once - and layouts whose
+ * parameters have, which open and close by the same rules.
+ */
 const drawnTables = new WeakSet();
 
 
@@ -723,7 +870,7 @@ function columns(table, layout) {
                                 aria-label="Remove column ${index + 1}">&times;</button>` : ''}
                 </summary>
                 <div class="dz-column-body">
-                ${COLUMN_FIELDS.map(field =>
+                ${columnFields(column).map(field =>
                     control(column, field, String(index))).join('')}
                 <div class="dz-field dz-field-format is-half">
                     <label class="dz-label">Format</label>
@@ -832,10 +979,13 @@ function bandRow(layout, type, names = {}) {
  * @param {(type: string, height: string) => void} options.setBandHeight
  * @param {(type: string, color: string|null) => void} [options.setBandFill] a
  *   group band's background, null for none
+ * @param {(name: string, value: string) => void} [options.setPreviewParam]
+ *   what a parameter is previewed with, as typed; not an edit to the layout
  * @returns {() => void} detaches
  */
 export function attachPanel({
-    panel, getTarget, getItem, changed, act, toggleBand, setBandHeight, setBandFill = () => { }
+    panel, getTarget, getItem, changed, act, toggleBand, setBandHeight, setBandFill = () => { },
+    setPreviewParam = () => { }
 }) {
     /** keeps the marking layer under the text it belongs to */
     function repaint(node) {
@@ -873,13 +1023,35 @@ export function attachPanel({
         }
 
         const node = event.target.closest?.(
-            '[data-field], [data-band], [data-band-height], [data-band-fill], [data-group-level], [data-group-option]');
+            '[data-field], [data-band], [data-band-height], [data-band-fill], [data-group-level], ' +
+            '[data-group-option], [data-param-preview]');
         if (!node) return;
 
         if (node.tagName === 'TEXTAREA') repaint(node);
 
         /** a choice's button shows what its select holds, however it was set */
         if (node.tagName === 'SELECT') showChoice(node);
+
+        /** a preview value is the designer's to keep, and changes no layout */
+        if (node.dataset.paramPreview != null) {
+            setPreviewParam(node.dataset.paramPreview, node.value);
+            return;
+        }
+
+        /** a parameter's control is bound to the parameter, on the report */
+        if (node.dataset.param != null) {
+            const layout = getTarget()?.target;
+            const index = Number(node.dataset.param);
+            const param = Array.isArray(layout?.params) ? layout.params[index] : null;
+            if (!param) return;
+
+            const field = paramFields(param).find(f => f.key === node.dataset.field);
+            if (field && writeField(param, field, node.value)) {
+                summariseParam(node.closest('.dz-param'), param);
+                changed(`param:${index}:${field.key}`, { rebuild: Boolean(field.rebuilds) });
+            }
+            return;
+        }
 
         /** how one level's groups are ordered and placed, on the selected table */
         if (node.dataset.groupOption != null) {
@@ -931,7 +1103,11 @@ export function attachPanel({
             const field = COLUMN_FIELDS.find(f => f.key === node.dataset.field);
             if (field && writeField(column, field, node.value)) {
                 summarise(node.closest('.dz-column'), column);
-                changed(`column:${node.dataset.column}:${field.key}`);
+                showCheck(node, field, readField(column, field));
+
+                /** a column made a picture grows a Fit choice, and loses it again */
+                changed(`column:${node.dataset.column}:${field.key}`,
+                    { rebuild: Boolean(field.rebuilds) });
             }
             return;
         }
@@ -969,6 +1145,8 @@ export function attachPanel({
         const before = shape ? shape(bound.target) : null;
 
         if (writeField(bound.target, field, raw)) {
+            showCheck(node, field, readField(bound.target, field));
+
             /**
              * Some fields change which fields there are - choosing a named
              * sheet takes the width and height boxes away, and Custom brings
@@ -1028,6 +1206,13 @@ export function attachPanel({
     function onToggle(event) {
         const node = event.target;
         if (!node.classList?.contains('dz-column')) return;
+
+        /** a parameter's row, on the report's rail */
+        if (node.dataset.paramIndex != null) {
+            const param = getTarget()?.target?.params?.[Number(node.dataset.paramIndex)];
+            if (param) openColumns.set(param, node.open);
+            return;
+        }
 
         const column = getItem()?.columns?.[Number(node.dataset.index)];
         if (column) openColumns.set(column, node.open);
@@ -1186,6 +1371,12 @@ export function syncPanel(panel, item, layout) {
 
     /** a closed column's row says its name and width, which an undo can change */
     for (const node of panel.querySelectorAll('.dz-column')) {
+        if (node.dataset.paramIndex != null) {
+            const param = item ? null : layout?.params?.[Number(node.dataset.paramIndex)];
+            if (param) summariseParam(node, param);
+            continue;
+        }
+
         const column = item?.columns?.[Number(node.dataset.index)];
         if (column) summarise(node, column);
     }
@@ -1197,17 +1388,21 @@ export function syncPanel(panel, item, layout) {
         if (node === node.ownerDocument.activeElement) continue;
 
         const isColumn = node.dataset.column != null;
+        const isParam = node.dataset.param != null;
         const source = isColumn
             ? item?.columns?.[Number(node.dataset.column)]
-            : target;
+            : isParam
+                ? (item ? null : layout?.params?.[Number(node.dataset.param)])
+                : target;
 
         if (!source) continue;
 
-        const list = isColumn ? COLUMN_FIELDS : fields;
+        const list = isColumn ? COLUMN_FIELDS : isParam ? paramFields(source) : fields;
         const field = list.find(f => f.key === node.dataset.field);
         if (!field) continue;
 
         const value = readField(source, field);
+        showCheck(node, field, value);
 
         /** an undo can take a colour off, or put one back */
         if (field.type === 'color') {

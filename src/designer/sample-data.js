@@ -33,9 +33,10 @@ const NUMERIC = /(amount|amt|price|qty|quantity|total|subtotal|cost|rate|balance
 /** an aggregate expression, for the fields the layout takes a sum of */
 /**
  * An aggregate and its field, wherever it stands - on its own, `{sum(amount)}`,
- * or inside another, `{percentage(sum(amount), 50000)}`.
+ * or inside another, `{percentage(sum(amount), 50000)}` - and the page totals,
+ * `{pageTotal(amount)}` and its kin, which add a field up just the same.
  */
-const AGGREGATE = /\b(count|sum|avg|min|max)\(([^()]*)\)/g;
+const AGGREGATE = /\b(count|sum|avg|min|max|pageTotal|carriedForward|broughtForward|runningTotal)\(([^()]*)\)/g;
 
 /** and ones that want a date */
 const DATEISH = /(date|day|when)$/i;
@@ -58,7 +59,65 @@ export const SAMPLE_IMAGE = 'data:image/png;base64,' +
  * @returns {{root: string[], row: string[]}} paths, de-duplicated
  */
 export function requiredKeys(layout) {
-    return keysIn(everyBand(layout));
+    const { root, row } = keysIn(everyBand(layout));
+
+    /** a label's or a letter's own fields are its record's, not the data's */
+    const record = new Set(recordKeys(layout));
+
+    return { root: root.filter(key => !record.has(key)), row };
+}
+
+
+/** the two modes that print one of something per record of `dataset` */
+const RECORD_MODES = ['labels', 'letter'];
+
+
+/**
+ * The bands a labels or letter layout reads each record in: a label is the
+ * detail band and nothing else, and a letter is every band of the report.
+ * Empty for a report.
+ *
+ * @param {object} layout
+ * @returns {object[]}
+ */
+function recordBands(layout) {
+    if (!RECORD_MODES.includes(layout?.mode) || !layout.dataset) return [];
+
+    const bands = Array.isArray(layout.bands) ? layout.bands : [];
+
+    return layout.mode === 'labels'
+        ? bands.filter(band => band?.type === 'detail')
+        : bands.filter(band => !isRowScoped(band?.type));
+}
+
+
+/**
+ * The fields each record of a labels or letter layout is asked for: the bare
+ * keys its bands print - `{name}`, `{city}` - which modes.js reads off the
+ * record before the report's data. A dotted key is left to the data, as
+ * `{company.name}` is the same on every letter.
+ *
+ * @param {object} layout
+ * @returns {string[]}
+ */
+export function recordKeys(layout) {
+    const bands = recordBands(layout).map(band => ({ band, rowScoped: false }));
+    return keysIn(bands).root.filter(key => !key.includes('.'));
+}
+
+
+/** the bare image fields of a record's bands, each printed from the record */
+function recordImageKeys(layout) {
+    const found = new Set();
+
+    for (const band of recordBands(layout)) {
+        for (const item of (band.items || [])) {
+            const key = item?.type === 'image' && typeof item.field === 'string' ? item.field.trim() : '';
+            if (key && !key.includes('.')) found.add(key);
+        }
+    }
+
+    return [...found];
 }
 
 
@@ -97,28 +156,93 @@ function keysIn(bands) {
     const root = new Set();
     const row = new Set();
 
+    /**
+     * A dotted path is read from the root wherever it appears -
+     * `{customer.name}` in a detail band is still the customer, not a column
+     * called "customer.name".
+     */
+    const add = (key, rowScoped) => {
+        if (key.includes('.') || !rowScoped) root.add(key);
+        else row.add(key);
+    };
+
     for (const { band, rowScoped } of bands) {
         for (const item of (band?.items || [])) {
-            if (item.type !== 'text' || typeof item.value !== 'string') continue;
+            /**
+             * A condition reads the data as a formula does: the flag behind
+             * `header.withAddress`, the figure behind `total > 0`. Given a
+             * value in the sample, the item it hides previews shown.
+             */
+            for (const key of conditionKeys(item?.visibleWhen)) add(key, rowScoped);
+
+            /** a column's condition is asked of the report's data, not of a row */
+            if (item?.type === 'table') {
+                for (const column of (Array.isArray(item.columns) ? item.columns : [])) {
+                    for (const key of conditionKeys(column?.visibleWhen)) root.add(key);
+                }
+            }
+
+            if (item?.type !== 'text' || typeof item.value !== 'string') continue;
 
             for (const [, raw] of item.value.matchAll(PLACEHOLDER)) {
                 const key = raw.trim();
 
-                /** answered by the engine, not by the payload */
-                if (!key || isEngineKey(key)) continue;
-
                 /**
-                 * A dotted path is read from the root wherever it appears -
-                 * `{customer.name}` in a detail band is still the customer, not
-                 * a column called "customer.name".
+                 * A formula is the engine's to work out, but what it reads is
+                 * the data's: `{= if(balance > 0, "Due", "Paid")}` needs a
+                 * balance.
                  */
-                if (key.includes('.') || !rowScoped) root.add(key);
-                else row.add(key);
+                if (key.startsWith('=')) {
+                    for (const name of conditionKeys(key.slice(1))) add(name, rowScoped);
+                    continue;
+                }
+
+                /** answered by the engine, or by the report's parameters, not by the payload */
+                if (!key || isEngineKey(key) || isParamKey(key)) continue;
+
+                add(key, rowScoped);
             }
         }
     }
 
     return { root: [...root], row: [...row] };
+}
+
+
+/**
+ * Whether a key is one of the report's parameters: `{param.meetingDate}` is
+ * filled in from the layout's `params` - its default, or what was chosen at
+ * print time - so a sample file that asked for it would be asking the host
+ * for something it is never meant to send.
+ *
+ * @param {string} key
+ * @returns {boolean}
+ */
+function isParamKey(key) {
+    return key === 'param' || key.startsWith('param.');
+}
+
+
+/** an aggregate call, whose argument names a row's field and not the data's */
+const AGGREGATE_CALL = /\b(count|sum|avg|min|max|first|last|pageTotal|carriedForward|broughtForward|runningTotal)\([^()]*\)/g;
+
+
+/**
+ * The data a condition or formula reads: its fields, less the arguments of
+ * its aggregates - `sum(amount) > 0` reads the rows' amounts, which the rows
+ * already carry - and less its parameters.
+ *
+ * @param {*} expression
+ * @returns {string[]}
+ */
+function conditionKeys(expression) {
+    if (typeof expression !== 'string' || expression.trim() === '') return [];
+
+    const bare = expression.replace(AGGREGATE_CALL, '0');
+
+    return expressionFields(bare)
+        .map(name => String(name).trim())
+        .filter(name => name && !isParamKey(name));
 }
 
 
@@ -232,6 +356,18 @@ export function datasets(layout) {
         fieldsOf(scoped.dataset).add(scoped.field);
     }
 
+    /**
+     * A labels or letter layout prints one of something for each record of
+     * its dataset, so the dataset is a list of records whatever else reads it
+     * - with the fields its label or letter prints, and the pictures.
+     */
+    if (RECORD_MODES.includes(layout?.mode) && layout.dataset) {
+        const fields = fieldsOf(layout.dataset);
+
+        for (const key of recordKeys(layout)) fields.add(key);
+        for (const key of recordImageKeys(layout)) fields.add(key);
+    }
+
     return found;
 }
 
@@ -252,15 +388,33 @@ export function sampleData(layout) {
     const { root } = requiredKeys(layout);
     const summed = summedFields(layout);
 
+    /** a record's own pictures are the record's, not the data's */
+    const recordImages = new Set(recordImageKeys(layout));
+
     /** first, so a text placeholder on the same path does not take it as a word */
-    for (const path of imageKeys(layout)) place(data, path, SAMPLE_IMAGE);
+    for (const path of imageKeys(layout)) {
+        if (!recordImages.has(path)) place(data, path, SAMPLE_IMAGE);
+    }
 
     for (const path of root) place(data, path);
 
     const groupedBy = groupedFieldsByDataset(layout);
+    const records = RECORD_MODES.includes(layout?.mode) ? layout.dataset : null;
 
     for (const [name, fields] of datasets(layout)) {
         data[name] = rowsFor([...fields], groupedBy.get(name) ?? [], summed);
+
+        if (name !== records) continue;
+
+        /**
+         * A label that prints no field is still a label - a sheet of return
+         * addresses - so the records are there even when they say nothing.
+         */
+        if (data[name].length === 0) data[name] = Array.from({ length: ROWS }, () => ({}));
+
+        for (const record of data[name]) {
+            for (const key of recordImages) record[key] = SAMPLE_IMAGE;
+        }
     }
 
     return data;
