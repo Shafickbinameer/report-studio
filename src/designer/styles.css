@@ -990,6 +990,12 @@
   display: block;
 }
 
+/* what is wrong with a condition, under its box and in line with the hint */
+.dz-panel .dz-field > .dz-parse-error {
+  min-height: 0;
+  margin: 0;
+}
+
 /* ---- colours: chip, hex, and a minus to take the colour off ---- */
 
 .dz-panel .dz-swatch.dz-input {

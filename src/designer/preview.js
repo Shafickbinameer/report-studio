@@ -39,13 +39,15 @@ export const PAGE_LIMIT = 12;
  * @param {object} data
  * @param {object} [options]
  * @param {number} [options.limit]
+ * @param {object} [options.params] the report's parameters for this run, by
+ *   name; one not given prints its default, as it would from the host
  * @returns {{markup: string, pageCount: number, error: string|null}}
  */
-export function drawPreview(layout, data, { limit = PAGE_LIMIT } = {}) {
+export function drawPreview(layout, data, { limit = PAGE_LIMIT, params } = {}) {
     let paginated;
 
     try {
-        paginated = buildPages(layout, data ?? {});
+        paginated = buildPages(layout, data ?? {}, params ? { params } : {});
     } catch (error) {
         return {
             markup: problem(error),

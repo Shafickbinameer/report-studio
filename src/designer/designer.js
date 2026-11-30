@@ -13,7 +13,9 @@
  */
 
 import { validateLayout, explainIssues } from '../engine/validate.js';
-import { allFields, allReportFields, fieldsFor, reportFields } from './fields.js';
+import {
+    allFields, allReportFields, fieldsFor, reportFields, addParam, removeParam, paramValues
+} from './fields.js';
 import { blankLayout, isEmptyLayout } from './blank.js';
 import {
     drawSheet, selectionBox, selectionBoxes, bandUnder, bandBox, drawGuides,
@@ -249,7 +251,14 @@ export function createDesigner({
          * toast does not reopen on every keystroke. It comes back the moment
          * what is wrong changes - see sameIssues in toast.js.
          */
-        dismissed: null
+        dismissed: null,
+        /**
+         * What each parameter is previewed with, by name, as typed into the
+         * rail. Kept here rather than in the layout: a report is not saved
+         * with somebody's test date in it, and a blank box previews the
+         * default the report would print with.
+         */
+        previewParams: {}
     };
 
     const history = createHistory(state.layout);
@@ -323,7 +332,7 @@ export function createDesigner({
         const issues = validateLayout(state.layout);
 
         if (state.mode === 'preview') {
-            const run = drawPreview(state.layout, state.data);
+            const run = drawPreview(state.layout, state.data, { params: previewParams() });
 
             surface.innerHTML = run.markup;
             pages.textContent = run.error
@@ -481,7 +490,7 @@ export function createDesigner({
 
         panel.innerHTML = many > 1
             ? drawManyPanel(selectedItems())
-            : (item ? drawPanel(item, state.layout) : drawReportPanel(state.layout));
+            : (item ? drawPanel(item, state.layout) : drawReportPanel(state.layout, state.previewParams));
 
         panel.scrollTop = railScroll.get(showing) ?? 0;
         railShowing = showing;
@@ -1285,6 +1294,17 @@ export function createDesigner({
                 return;
             }
 
+            case 'add-param':
+                addParam(state.layout);
+                restructured('param:add');
+                return;
+
+            case 'remove-param':
+                if (removeParam(state.layout, Number(data?.index))) {
+                    restructured(`param:remove:${data.index}`);
+                }
+                return;
+
             case 'add-column':
                 if (item?.type !== 'table') return;
                 addColumn(item);
@@ -1613,7 +1633,8 @@ export function createDesigner({
         let paginated;
 
         try {
-            paginated = buildPages(state.layout, state.data ?? sampleData(state.layout));
+            paginated = buildPages(state.layout, state.data ?? sampleData(state.layout),
+                { params: previewParams() });
         } catch (error) {
             complain(error);
             return;
@@ -2035,7 +2056,11 @@ export function createDesigner({
         act,
         toggleBand,
         setBandHeight,
-        setBandFill
+        setBandFill,
+        setPreviewParam: (name, value) => {
+            if (value === '') delete state.previewParams[name];
+            else state.previewParams[name] = value;
+        }
     });
 
     /**
@@ -2054,17 +2079,31 @@ export function createDesigner({
             ? [active.selectionStart, active.selectionEnd]
             : null;
 
+        /** a column's or a parameter's control is found again by its place, too */
+        const column = active?.dataset?.column;
+        const param = active?.dataset?.param;
+
         drawRail();
 
         if (!key) return;
 
-        const again = panel.querySelector(`[data-field="${cssEscape(key)}"]:not([data-column])`);
+        const owner = column != null ? `[data-column="${cssEscape(column)}"]`
+            : param != null ? `[data-param="${cssEscape(param)}"]`
+                : ':not([data-column]):not([data-param])';
+
+        const again = panel.querySelector(`[data-field="${cssEscape(key)}"]${owner}`);
         if (!again) return;
 
         again.focus();
         if (caret && typeof again.setSelectionRange === 'function') {
             try { again.setSelectionRange(...caret); } catch { /* not a text control */ }
         }
+    }
+
+
+    /** the parameters a run of the report is given: what the rail's Preview with boxes say */
+    function previewParams() {
+        return paramValues(state.layout, state.previewParams);
     }
 
 

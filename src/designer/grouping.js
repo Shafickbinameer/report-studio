@@ -372,10 +372,13 @@ export function addGroupLevel(table, by = '') {
  *             the values are first seen in, which is left out of the file
  *   newPage   true to start each of the level's groups, after the table's
  *             first, on a page of its own; false is left out of the file
+ *   keepTogether
+ *             true to move a group that would be split over a page break to
+ *             the next page whole, when it fits on one; false is left out
  *
  * @param {object} table mutated in place
  * @param {number} n the level
- * @param {'sort'|'newPage'} option
+ * @param {'sort'|'newPage'|'keepTogether'} option
  * @param {*} value
  * @returns {boolean} whether anything changed
  */
@@ -386,7 +389,7 @@ export function setGroupOption(table, n, option, value) {
     let next;
 
     if (option === 'sort') next = GROUP_SORTS.includes(value) ? value : undefined;
-    else if (option === 'newPage') next = value === true ? true : undefined;
+    else if (option === 'newPage' || option === 'keepTogether') next = value === true ? true : undefined;
     else return false;
 
     if (level[option] === next) return false;
