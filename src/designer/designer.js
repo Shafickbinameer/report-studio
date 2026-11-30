@@ -38,6 +38,10 @@ import {
 import { INDIAN_DEFAULTS, effectiveFormat } from '../engine/format.js';
 import { availableFields } from './tokens.js';
 import { sampleData, completeData } from './sample-data.js';
+import { askApi } from './api-dialog.js';
+import {
+    applyTransform, defaultDataset, fetchResponse, parseResponse
+} from './api-source.js';
 import { drawPreview } from './preview.js';
 import { createHistory } from './history.js';
 import { createStore, StoreError, toId } from '../shared/store.js';
@@ -619,7 +623,12 @@ export function createDesigner({
         state.mode = 'design';
         state.data = null;
 
-        if (nextId !== undefined) state.id = nextId;
+        /** and its data came from wherever it came from, not from this one's API */
+        if (nextId !== undefined) {
+            state.id = nextId;
+            apiSource = null;
+        }
+
         if (dirty !== undefined) state.dirty = dirty;
 
         drawMode();
@@ -1462,12 +1471,47 @@ export function createDesigner({
 
         const generated = current == null;
 
+        /**
+         * Where the data was last loaded from, if it was: read from beside the
+         * data file, or remembered from earlier in this session for a report
+         * with no file to keep it in yet. A source that will not load is not
+         * worth stopping the dialog for - it only costs the Reload button.
+         */
+        let source = apiSource;
+
+        if (state.id && files.loadSource) {
+            source = await files.loadSource(state.id).catch(() => null) ?? apiSource;
+        }
+
+        /** set by Load from API; saved only if the dialog is saved */
+        let loaded = null;
+
         /** a table added since the file was written shows up with its rows */
         const edited = await askData(root, completeData(current, state.layout).data, {
-            id: state.id, generated
+            id: state.id,
+            generated,
+            loadFromApi: async () => {
+                const answer = await askApi(root, {
+                    layout: state.layout,
+                    source: loaded ?? source,
+                    headers: apiHeaders.get((loaded ?? source)?.url) ?? [],
+                    load: fetchSampleText
+                });
+
+                if (!answer) return null;
+
+                loaded = answer.source;
+                if (answer.source.url) apiHeaders.set(answer.source.url, answer.headers);
+
+                return answer.data;
+            },
+            reload: () => reloadFrom(loaded ?? source),
+            reloadable: () => Boolean((loaded ?? source)?.url)
         });
 
         if (!edited) return;
+
+        if (loaded) apiSource = loaded;
 
         if (!state.id) {
             return complain(new Error(
@@ -1476,9 +1520,74 @@ export function createDesigner({
 
         try {
             await files.saveData(state.id, edited);
+
+            if (loaded && files.saveSource) await files.saveSource(state.id, loaded);
         } catch (error) {
             complain(error);
         }
+    }
+
+
+    /**
+     * Where the report's data was last loaded from in this session, for a
+     * report not yet saved - the store keeps it once there is a file to keep
+     * it beside.
+     */
+    let apiSource = null;
+
+    /**
+     * Request headers typed into Load from API, by URL.
+     *
+     * Memory only, and on purpose. A header is very often a credential, and
+     * everything this designer writes lands in a project folder that is likely
+     * committed. Losing it when the designer closes is a small cost; finding a
+     * bearer token in a repository's history is not.
+     */
+    const apiHeaders = new Map();
+
+
+    /**
+     * Fetches a URL's response as text: through the dev server when there is
+     * one, because CORS stops most APIs being read from the page directly.
+     */
+    function fetchSampleText({ url, headers }) {
+        return fetchResponse({ url, headers }, {
+            proxy: typeof files.fetchSample === 'function'
+                ? (address, sent) => files.fetchSample(address, sent)
+                : null,
+            fetch: (...args) => (doc.defaultView ?? globalThis).fetch(...args)
+        });
+    }
+
+
+    /**
+     * Fetches a saved source again and applies its transform, for Reload.
+     *
+     * @param {object|null} source
+     * @returns {Promise<object>} the payload
+     * @throws {Error} with words fit to show beside the button
+     */
+    async function reloadFrom(source) {
+        if (!source?.url) throw new Error('There is no saved URL to reload from.');
+
+        const answer = await fetchSampleText({
+            url: source.url, headers: apiHeaders.get(source.url) ?? []
+        });
+
+        const parsed = parseResponse(answer.text);
+        if (parsed.error) throw new Error(parsed.error);
+
+        const { data, errors } = applyTransform(parsed.value, source, {
+            dataset: defaultDataset(state.layout)
+        });
+
+        if (errors.length) {
+            const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : '';
+            throw new Error(`The response no longer fits the transform: ${errors[0].message}${more}. ` +
+                `Open Load from API to change it.`);
+        }
+
+        return data;
     }
 
 

@@ -1,7 +1,7 @@
 /**
  * store.js is the browser's half of reading and writing report files.
  *
- * Four fetches against the four routes in src/server/routes.js. It knows
+ * Fetches against the routes in src/server/routes.js. It knows
  * nothing about who answers them - the CLI's http server during
  * `npx report-studio design`, or the Vite plugin for a project already running
  * Vite. That is the whole point of the seam: the designer talks to URLs, and
@@ -102,6 +102,49 @@ export function createStore({
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(data, null, 2)
+            });
+        },
+
+        /**
+         * Where the report's data was loaded from - a URL, a root path and a
+         * mapping - kept beside it as `<id>.source.json` so Reload can do it
+         * again. Never the request headers; see api-source.js.
+         *
+         * @returns {Promise<object|null>} null when the data was never loaded
+         *   from an API, which is the usual case
+         */
+        async loadSource(id) {
+            try {
+                return await call(`/${encodeURIComponent(id)}/source`, { method: 'GET' });
+            } catch (error) {
+                if (error.status === 404) return null;
+                throw error;
+            }
+        },
+
+        saveSource(id, source) {
+            return call(`/${encodeURIComponent(id)}/source`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(source, null, 2)
+            });
+        },
+
+        /**
+         * Asks the dev server to fetch an API's response, which the page itself
+         * usually may not read (CORS). The server answers with the API's own
+         * status and body; a server without the route answers 404, and the
+         * designer then tries the request directly.
+         *
+         * @param {string} url
+         * @param {object} [headers] name to value; sent once, kept nowhere
+         * @returns {Promise<{status: number, statusText: string, contentType: string, body: string}>}
+         */
+        fetchSample(url, headers = {}) {
+            return call('/_fetch-sample', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url, headers })
             });
         }
     };

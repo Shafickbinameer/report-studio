@@ -197,6 +197,9 @@ const CLOSE_GLYPH = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none"
     aria-hidden="true" focusable="false"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 
 
+export { open as openDialog };
+
+
 function open(root, role, body, wire) {
     return new Promise(resolve => {
         /** created in the document the designer is mounted in, not always this one */
@@ -437,13 +440,64 @@ function discardMarkup(name) {
  * @param {object} [options]
  * @param {string|null} [options.id] the report's id, for naming the file
  * @param {boolean} [options.generated] whether this was derived rather than loaded
+ * @param {() => Promise<object|null>} [options.loadFromApi] opens Load from API
+ *   and resolves to the payload it produced, or null; absent, there is no button
+ * @param {() => Promise<object>} [options.reload] fetches the saved source again
+ * @param {() => boolean} [options.reloadable] whether there is a source to reload,
+ *   asked again after each load - a first load from a URL makes there be one
  * @returns {Promise<object|null>} the edited payload, or null if cancelled
  */
-export function askData(root, data, { id = null, generated = false } = {}) {
-    return open(root, 'data-dialog', dataMarkup(data, id, generated), (host, done) => {
+export function askData(root, data, {
+    id = null, generated = false, loadFromApi = null, reload = null, reloadable = () => false
+} = {}) {
+    const markup = dataMarkup(data, id, generated, { api: Boolean(loadFromApi) });
+
+    return open(root, 'data-dialog', markup, (host, done) => {
         const field = host.querySelector('[data-role="payload"]');
         const problem = host.querySelector('[data-role="parse-error"]');
         const confirm = host.querySelector('[data-role="confirm"]');
+        const loadButton = host.querySelector('[data-role="load-api"]');
+        const reloadButton = host.querySelector('[data-role="reload-api"]');
+        const said = host.querySelector('[data-role="api-status"]');
+
+        const showReload = () => {
+            if (reloadButton) reloadButton.hidden = !(reload && reloadable());
+        };
+
+        /**
+         * What came back from the API goes into the box rather than straight to
+         * disk: it is still the data dialog, and Save data is still the one
+         * button that writes. A load that looks wrong is then one Cancel away
+         * from never having happened.
+         */
+        const take = (payload, message) => {
+            field.value = JSON.stringify(payload, null, 2);
+            check();
+            said.textContent = message;
+            showReload();
+            field.focus();
+        };
+
+        loadButton?.addEventListener('click', async () => {
+            const payload = await loadFromApi();
+            if (payload) take(payload, 'Loaded from the API. Save data to keep it.');
+            else showReload();
+        });
+
+        reloadButton?.addEventListener('click', async () => {
+            reloadButton.disabled = true;
+            said.textContent = 'Fetching...';
+
+            try {
+                take(await reload(), 'Reloaded from the API. Save data to keep it.');
+            } catch (error) {
+                said.textContent = error?.message ?? String(error);
+            } finally {
+                reloadButton.disabled = false;
+            }
+        });
+
+        showReload();
 
         /**
          * Checked as it is typed rather than on submit: a payload someone has
@@ -482,7 +536,7 @@ export function askData(root, data, { id = null, generated = false } = {}) {
 }
 
 
-function dataMarkup(data, id, generated) {
+function dataMarkup(data, id, generated, { api = false } = {}) {
     const file = id ? `${id}.data.json` : 'a .data.json beside the report';
 
     return `
@@ -506,8 +560,15 @@ function dataMarkup(data, id, generated) {
             >${esc(JSON.stringify(data, null, 2))}</textarea>
 
         <p class="dz-parse-error" data-role="parse-error" aria-live="polite"></p>
+        ${api ? '<p class="modal-summary dz-api-said" data-role="api-status" aria-live="polite"></p>' : ''}
 
         <div class="modal-actions">
+            ${api ? `
+            <span class="dz-actions-start">
+                <button type="button" data-role="load-api">Load from API</button>
+                <button type="button" data-role="reload-api" hidden
+                        title="Fetch the saved URL again and apply the same transform">Reload</button>
+            </span>` : ''}
             <button type="button" data-role="cancel">Cancel</button>
             <button type="button" class="is-primary" data-role="confirm">Save data</button>
         </div>

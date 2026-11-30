@@ -66,6 +66,37 @@ describe('the URLs it calls', () => {
 });
 
 
+describe('loading sample data from an API', () => {
+    it('reads and writes the source beside the data', async () => {
+        const doFetch = answering(200, { url: 'https://api.example.com' });
+        const s = store(doFetch);
+
+        await s.loadSource('invoice');
+        await s.saveSource('invoice', { url: 'https://api.example.com', root: '', mapping: [] });
+
+        expect(doFetch.mock.calls[0][0]).toBe(`${DEFAULT_PREFIX}/invoice/source`);
+        expect(doFetch.mock.calls[1][1].method).toBe('PUT');
+    });
+
+    it('reads a missing source as null, the usual state', async () => {
+        expect(await store(answering(404, { error: 'none' })).loadSource('invoice')).toBeNull();
+    });
+
+    it('asks the server to fetch, sending the URL and headers once', async () => {
+        const doFetch = answering(200, { status: 200, body: '{}' });
+        await store(doFetch).fetchSample('https://api.example.com/x', { Authorization: 'Bearer t' });
+
+        const [url, init] = doFetch.mock.calls[0];
+
+        expect(url).toBe(`${DEFAULT_PREFIX}/_fetch-sample`);
+        expect(init.method).toBe('POST');
+        expect(JSON.parse(init.body)).toEqual({
+            url: 'https://api.example.com/x', headers: { Authorization: 'Bearer t' }
+        });
+    });
+});
+
+
 describe('what it hands back', () => {
     it('unwraps the report list', async () => {
         const reports = [{ id: 'invoice', name: 'Invoice' }];

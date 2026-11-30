@@ -2170,6 +2170,202 @@
   line-height: 1.4;
 }
 
+/**
+ * Load from API and Reload sit at the footer's left, apart from Cancel and
+ * Save: they fill the box, and only Save writes anything.
+ */
+.modal-actions .dz-actions-start {
+  display: flex;
+  gap: 8px;
+  margin-right: auto;
+}
+
+.dz-api-said:empty {
+  display: none;
+}
+
+/* ---------------- load from API ---------------- */
+
+.dz-api-card .dz-payload {
+  margin-top: 0;
+}
+
+/* header and mapping rows: boxes on one grid, the remove glyph at the end */
+.dz-api-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.dz-api-rows:empty {
+  display: none;
+}
+
+.dz-api-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1.4fr) 28px;
+  align-items: center;
+  gap: 6px;
+}
+
+.dz-api-header {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 28px;
+}
+
+.dz-api-from {
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.modal-card .dz-api-rows input[type="text"] {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: var(--surface-muted);
+  color: var(--ink);
+  font-family: "Courier Prime", monospace;
+  font-size: 12px;
+}
+
+.modal-card .dz-api-rows input[type="text"]:hover {
+  border-color: var(--border);
+}
+
+.modal-card .dz-api-rows input[type="text"]:focus-visible {
+  outline: none;
+  border-color: var(--accent-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+  background-color: var(--surface);
+}
+
+/* a mapping, with its field renames indented under it */
+.dz-api-map {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dz-api-field {
+  padding-left: 20px;
+}
+
+/* "Rename a field": a quiet text button, the mapping's own */
+.dz-api-link {
+  justify-self: start;
+  padding: 2px 0 2px 20px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dz-api-link::before {
+  content: "+";
+  margin-right: 4px;
+}
+
+.dz-api-link:hover {
+  color: var(--accent-ink);
+}
+
+.dz-api-link:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.dz-api-hint {
+  margin: 0 0 12px;
+  font-size: 11px;
+}
+
+/* Fetch: a secondary button, as the footer's are, with what happened beside it */
+.dz-api-fetch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dz-api-button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dz-api-button:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.dz-api-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.dz-api-button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.dz-api-status {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.dz-api-optional {
+  margin-left: 4px;
+  opacity: .7;
+}
+
+/* the result, as the report will get it: the payload box's type, read-only */
+.dz-api-preview {
+  min-height: 48px;
+  max-height: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: "Courier Prime", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.dz-api-note {
+  margin: -6px 0 0;
+  font-size: 11px;
+}
+
+.dz-api-errors {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dz-api-errors li {
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent-strong);
+  color: var(--accent-ink);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dz-api-errors li + li {
+  margin-top: 4px;
+}
+
 .modal-actions button:disabled {
   opacity: .5;
   cursor: default;

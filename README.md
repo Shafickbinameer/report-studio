@@ -70,6 +70,34 @@ placeholder's key, a new image field. Values already in the file, including
 real figures you have typed in, are never changed. Your app never reads this
 file; it passes its own data to `buildPages`.
 
+### Sample data from an API
+
+To preview with real data instead of placeholders, open **Report data** (the
+data button in the toolbar) and choose **Load from API**. Either paste a JSON
+response you already have, or give a URL to fetch (GET), with optional request
+headers such as `Authorization`.
+
+An optional transform shapes the response into what the report reads — plain
+paths, nothing is evaluated:
+
+* **Use the part at** — a root path like `data.results` or `payload.items[0]`.
+* **Map to the report's names** — a dataset or key, and the path it comes from:
+  `invoiceRows` ← `data.lines`, with field renames inside each row such as
+  `qty` ← `quantity`.
+
+The first few rows of the result are previewed as you type, and any path that
+does not lead anywhere is named with what was there instead. **Apply** puts the
+result in the data box; **Save data** writes it. The URL, root path and mapping
+are saved beside the data as `sales-summary.source.json`, so **Reload** can
+fetch and transform it again later. Headers are kept in memory only while the
+designer is open and are never written to any file.
+
+Most APIs do not let a web page on localhost read their responses (CORS), so
+the designer fetches through its own server — `npx report-studio design` or the
+Vite plugin — which accepts http and https URLs only, with a 15 second timeout
+and a 5 MB limit. Without that server it fetches from the page directly, and if
+the API refuses, it says so; paste the response instead.
+
 The designer is a design-time tool. It reads and writes files inside `--dir`
 and nowhere else — keep it on localhost and do not run it in production.
 

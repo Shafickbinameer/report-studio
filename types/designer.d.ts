@@ -20,8 +20,39 @@ export interface ReportStore {
     /** resolve to null, not throw, when the report has no data yet */
     loadData?(id: string): Promise<ReportData | null>;
     saveData?(id: string, data: ReportData): Promise<unknown>;
+    /**
+     * Where the data was loaded from, for the data dialog's Reload. Resolve to
+     * null when there is none. Never holds request headers.
+     */
+    loadSource?(id: string): Promise<SampleSource | null>;
+    saveSource?(id: string, source: SampleSource): Promise<unknown>;
+    /**
+     * Fetches an API's response server-side, out of reach of CORS. Without it
+     * the designer fetches directly from the page.
+     */
+    fetchSample?(url: string, headers: Record<string, string>): Promise<{
+        status: number; statusText?: string; contentType?: string; body: string;
+    }>;
     /** enables Delete in the report picker */
     remove?(id: string): Promise<unknown>;
+}
+
+/**
+ * How a report's sample data was loaded from an API: the URL, the part of the
+ * response to use, and which of the report's names read which path in it.
+ */
+export interface SampleSource {
+    url?: string;
+    /** a dotted path with list positions, as `data.results` or `payload.items[0]` */
+    root?: string;
+    mapping?: Array<{
+        /** a dataset or a key of the report's data, as `invoiceRows` or `customer.name` */
+        target: string;
+        /** where it is in the response, under the root */
+        path: string;
+        /** renames inside each row: `{ name: 'qty', path: 'quantity' }` */
+        fields?: Array<{ name: string; path: string }>;
+    }>;
 }
 
 export interface DesignerOptions {
