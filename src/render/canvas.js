@@ -262,8 +262,21 @@ export function pageImageSources(page) {
             if (item?.type === 'image') {
                 const src = itemImageSrc(item);
                 if (src) found.add(src);
-            } else if (item?.type === 'table' && Array.isArray(item.groups)) {
-                for (const g of item.groups) {
+            } else if (item?.type === 'table') {
+                /** an image column's pictures, one a row */
+                const pictured = (item.columns ?? []).filter(c => c?.type === 'image');
+                const rows = Array.isArray(item.groups)
+                    ? item.groups.flatMap(g => g.rows ?? [])
+                    : (item.row ?? []);
+
+                for (const column of pictured) {
+                    for (const row of rows) {
+                        const src = imageSrc(typeof row?.[column.field] === 'string' ? row[column.field] : '');
+                        if (src) found.add(src);
+                    }
+                }
+
+                for (const g of Array.isArray(item.groups) ? item.groups : []) {
                     const { headers, footers } = fragmentBands(g);
                     for (const band of [...headers, ...footers]) visit(band.items);
                 }
@@ -583,12 +596,20 @@ function table(env, i, ox, oy) {
             columns.forEach((column, c) => {
                 const head = r.kind === 'head';
 
+                /** an image column's cell holds a picture, not its address */
+                const picture = !head && column.type === 'image'
+                    ? imageSrc(typeof r.row?.[column.field] === 'string' ? r.row[column.field] : '')
+                    : null;
+
                 cells.push({
                     x: lefts[c], y, w: widths[c], h: r.height,
                     head,
+                    picture,
+                    fit: column.fit,
                     lit: head ? null : cellHighlight(i, column, r.row),
                     align: column.align,
-                    value: head ? column.label : formatValue(r.row?.[column.field], column.format),
+                    value: head ? column.label
+                        : picture !== null ? '' : formatValue(r.row?.[column.field], column.format),
                     lastColumn: c === columns.length - 1,
                     bottom: last
                 });
@@ -617,6 +638,21 @@ function table(env, i, ox, oy) {
     ctx.save();
     for (const c of cells) cellText(env, look, c);
     ctx.restore();
+
+    for (const c of cells) {
+        if (!c.picture) continue;
+
+        /** inside the rules and report.css's 2px x 8px padding, as the HTML draws it */
+        const inset = look.rule;
+        image(env, {
+            resolvedSrc: c.picture,
+            fit: c.fit,
+            x: c.x + inset + CELL_PADDING,
+            y: c.y + inset + 2,
+            w: Math.max(0, c.w - inset * (c.lastColumn ? 2 : 1) - CELL_PADDING * 2),
+            h: Math.max(0, c.h - inset * (c.bottom ? 2 : 1) - 4)
+        }, 0, 0);
+    }
 }
 
 

@@ -154,6 +154,9 @@ export function rowHeightsFor(item, rows) {
             const width = widths[index];
             if (!(width > 0)) continue;
 
+            /** a picture is drawn to fit the row, and its address is not text to wrap */
+            if (column?.type === 'image') continue;
+
             /** measured as printed: ₹1,00,000.00 wraps where 100000 would not */
             const value = formatValue(row?.[column.field], column.format);
             if (value === '') continue;

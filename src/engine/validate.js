@@ -30,6 +30,12 @@ const BAND_TYPES = [
 
 const ITEM_TYPES = ['text', 'table', 'line', 'box', 'image'];
 
+/** what a column shows: its field as text, or the picture its field is the address of */
+const COLUMN_TYPES = ['text', 'image'];
+
+/** how an image column's picture sits in its cell, as an image item's does */
+const IMAGE_FIT_NAMES = ['contain', 'cover', 'fill'];
+
 /** which pages an item with `showOn` is drawn on - paginate.js's showOnPage */
 const SHOW_ON = ['all', 'first', 'last', 'notFirst', 'notLast'];
 
@@ -503,6 +509,13 @@ function validateItem(item, where, issues) {
             if (parsed.error) issues.push(`${where}.columns[${k}].expression ${parsed.error}`);
         }
         validateCondition(col?.visibleWhen, `${where}.columns[${k}].visibleWhen`, issues);
+
+        if (col?.type != null && !COLUMN_TYPES.includes(col.type)) {
+            issues.push(`${where}.columns[${k}].type "${col.type}" is not one of: ${COLUMN_TYPES.join(', ')}`);
+        }
+        if (col?.fit != null && !IMAGE_FIT_NAMES.includes(col.fit)) {
+            issues.push(`${where}.columns[${k}].fit "${col.fit}" is not one of: ${IMAGE_FIT_NAMES.join(', ')}`);
+        }
         validateHighlight(col?.highlight, `${where}.columns[${k}].highlight`, issues, false);
     });
 

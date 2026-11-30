@@ -54,6 +54,79 @@ const PRINT_LOAD_TIMEOUT = 15000;
  * @param {Window} view the window the viewer is in
  * @returns {boolean}
  */
+const SWAPPED = new WeakMap();
+
+/**
+ * Pictures behind a login - a product photo the host's API serves only with a
+ * token. The host's `loadImage(src)` fetches each one however it has to and
+ * hands back something to show: a Blob, a URL (a blob: one, say), an <img>,
+ * or a canvas or ImageBitmap. Each <img> on the drawn pages is pointed at
+ * that, once per address; one the hook cannot load is left as it was.
+ *
+ * @param {Element} holder pages just drawn
+ * @param {Function|undefined} loadImage
+ */
+function swapImages(holder, loadImage) {
+    if (typeof loadImage !== 'function') return;
+
+    /** one load per address, per hook - two viewers with different logins share nothing */
+    if (!SWAPPED.has(loadImage)) SWAPPED.set(loadImage, new Map());
+    const swapped = SWAPPED.get(loadImage);
+
+    for (const img of holder.querySelectorAll('.page img')) {
+        const src = img.getAttribute('src');
+        if (!src) continue;
+
+        if (!swapped.has(src)) {
+            swapped.set(src, Promise.resolve()
+                .then(() => loadImage(src))
+                .then(asURL)
+                .catch(() => null));
+        }
+
+        swapped.get(src).then((url) => { if (url) img.src = url; });
+    }
+}
+
+
+/** what loadImage gave, as an address an <img> can show */
+async function asURL(result) {
+    if (result == null) return null;
+    if (typeof result === 'string') return result;
+    if (typeof Blob !== 'undefined' && result instanceof Blob) return URL.createObjectURL(result);
+    if (typeof result.src === 'string' && result.src) return result.src;
+
+    /** a canvas, or a bitmap drawn onto one */
+    const canvas = typeof result.toDataURL === 'function' ? result : document.createElement('canvas');
+    if (canvas !== result) {
+        canvas.width = result.width;
+        canvas.height = result.height;
+        canvas.getContext('2d')?.drawImage(result, 0, 0);
+    }
+    return canvas.toDataURL();
+}
+
+
+/**
+ * The same hook for the PDF, which draws pictures rather than showing them: a
+ * Blob or an address is loaded into an image first.
+ */
+async function asDrawable(loadImage, src) {
+    const result = await loadImage(src);
+    if (result == null) return null;
+
+    if (typeof result === 'string' || (typeof Blob !== 'undefined' && result instanceof Blob)) {
+        const url = typeof result === 'string' ? result : URL.createObjectURL(result);
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return img;
+    }
+
+    return result;
+}
+
+
 function canPrintPDF(view) {
     const nav = view?.navigator;
     const ua = nav?.userAgentData;
@@ -128,7 +201,7 @@ export function openViewerWindow({
  * `pdf` is what the PDF export passes on to reportToVectorPDF - `fonts` and
  * `shaper`, for text the built-in PDF fonts cannot show.
  */
-export function createViewer({ mount, paginated, title, pdf } = {}) {
+export function createViewer({ mount, paginated, title, pdf, loadImage } = {}) {
     const root = typeof mount === 'string' ? document.querySelector(mount) : mount;
 
     if (!root) {
@@ -270,6 +343,7 @@ export function createViewer({ mount, paginated, title, pdf } = {}) {
 
         const holder = doc.createElement('div');
         holder.innerHTML = renderPage(paginated.pages[index], paginated.page);
+        swapImages(holder, loadImage);
 
         current = holder.querySelector('.page');
         current.classList.add('is-current');
@@ -315,6 +389,7 @@ export function createViewer({ mount, paginated, title, pdf } = {}) {
 
             return renderPage(paginated.pages[n - 1], paginated.page);
         }).join('');
+        swapImages(holder, loadImage);
 
         if (kept) holder.querySelector('[data-print-here]').replaceWith(current);
 
@@ -590,7 +665,8 @@ export function createViewer({ mount, paginated, title, pdf } = {}) {
 
         const promise = reportToVectorPDF(paginated, {
             title: paginated.name || undefined, pages, signal, onProgress,
-            fonts: pdf?.fonts, shaper: pdf?.shaper
+            fonts: pdf?.fonts, shaper: pdf?.shaper,
+            ...(loadImage ? { loadImage: (src) => asDrawable(loadImage, src) } : {})
         });
 
         pdfWritten = { key, promise };
