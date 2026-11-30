@@ -15,7 +15,7 @@ import { createElement, createRef, Component, StrictMode, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
-import { ReportViewer } from '../src/react/index.js';
+import { ReportViewer, ReportGrid } from '../src/react/index.js';
 import { ReportDesigner } from '../src/react/designer.js';
 import { buildPages } from '../src/engine/index.js';
 import { layout, table, text, band, rows } from './helpers/layout.js';
@@ -272,6 +272,58 @@ describe('ReportDesigner', () => {
         act(() => root.unmount());
         expect(container.innerHTML).toBe('');
         root = createRoot(container);
+    });
+});
+
+
+describe('ReportGrid', () => {
+    const gridLayout = () => layout({ bands: [band('detail', [table()])] });
+
+    it('mounts a grid into its element, and takes it away with it', () => {
+        const ref = createRef();
+        draw(createElement(ReportGrid, { ref, layout: gridLayout(), data: { items: rows(100) } }));
+
+        expect(container.querySelectorAll('.rs-grid')).toHaveLength(1);
+        expect(ref.current.rowCount).toBe(100);
+
+        act(() => root.unmount());
+        expect(container.innerHTML).toBe('');
+        root = createRoot(container);
+    });
+
+    it('hands new data to the grid it has rather than building another', () => {
+        const ref = createRef();
+        const json = gridLayout();
+        draw(createElement(ReportGrid, { ref, layout: json, data: { items: rows(100) } }));
+        const before = container.querySelector('.rs-grid');
+
+        draw(createElement(ReportGrid, { ref, layout: json, data: { items: rows(7) } }));
+
+        expect(container.querySelector('.rs-grid')).toBe(before);
+        expect(ref.current.rowCount).toBe(7);
+    });
+
+    it('calls the newest onRowClick', () => {
+        const first = vi.fn();
+        const second = vi.fn();
+        const json = gridLayout();
+        const data = { items: rows(3) };
+
+        draw(createElement(ReportGrid, { layout: json, data, onRowClick: first }));
+        draw(createElement(ReportGrid, { layout: json, data, onRowClick: second }));
+
+        act(() => container.querySelector('.rs-grid-row .rs-grid-cell')
+            .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+
+        expect(first).not.toHaveBeenCalled();
+        expect(second).toHaveBeenCalledWith(data.items[0], 0);
+    });
+
+    it('leaves exactly one grid behind under Strict Mode', () => {
+        draw(createElement(StrictMode, null,
+            createElement(ReportGrid, { layout: gridLayout(), data: { items: rows(5) } })));
+
+        expect(container.querySelectorAll('.rs-grid')).toHaveLength(1);
     });
 });
 

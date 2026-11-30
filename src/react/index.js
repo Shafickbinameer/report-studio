@@ -1,5 +1,5 @@
 /**
- * report-studio/react - the viewer as a React component.
+ * report-studio/react - the viewer, and the grid, as React components.
  *
  * A wrapper and nothing more. The viewer is plain DOM and builds everything
  * inside one element, so the component renders that element and hands it to
@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { buildPages } from '../engine/index.js';
 import { createViewer } from '../preview/viewer.js';
+import { createGrid } from '../grid/grid.js';
 
 
 /** the viewer's methods, forwarded from the ref to whichever viewer is mounted */
@@ -112,6 +113,85 @@ export const ReportViewer = forwardRef(function ReportViewer(
 
         return handle;
     }, []);
+
+    return createElement('div', { ref: element, className, style });
+});
+
+
+/**
+ * One table of a report as a scrolling grid that draws only the rows in view -
+ * createGrid, mounted into the component's element.
+ *
+ * New data is handed to the grid it already has, which regroups and keeps its
+ * scroll position; a different layout, table or row height builds a new grid.
+ * Keep `data` stable (state or useMemo) for the same reason as the viewer's.
+ *
+ * Import `report-studio/grid.css` once, and give the component a height: the
+ * grid fills its element and scrolls inside it.
+ *
+ * @param {object} props
+ * @param {object} props.layout a layout the designer saved
+ * @param {object|object[]} props.data the payload keyed by dataset name, or
+ *   the table's rows themselves
+ * @param {string} [props.table] the id of the table to show; the first when absent
+ * @param {number} [props.rowHeight]
+ * @param {boolean} [props.groupFooters]
+ * @param {(row: object, index: number) => void} [props.onRowClick]
+ * @param {string} [props.className]
+ * @param {object} [props.style]
+ * @param {object} ref receives scrollToRow, refresh and rowCount
+ */
+export const ReportGrid = forwardRef(function ReportGrid(
+    { layout, data, table, rowHeight, groupFooters, onRowClick, className, style }, ref
+) {
+    const element = useRef(null);
+    const grid = useRef(null);
+
+    /** the data the mounted grid is showing, so a re-render with the same data does nothing */
+    const shown = useRef(null);
+
+    /** the newest handler, so a new arrow function each render does not rebuild the grid */
+    const click = useRef(onRowClick);
+    useEffect(() => { click.current = onRowClick; });
+
+    const clickable = typeof onRowClick === 'function';
+
+    /**
+     * Data is not among this effect's dependencies on purpose: new data goes
+     * to setData below, which keeps the grid and its scroll position, rather
+     * than to a new grid scrolled back to the top.
+     */
+    useEffect(() => {
+        if (!layout || !element.current) return undefined;
+
+        const mounted = createGrid(element.current, layout, data ?? {}, {
+            table,
+            rowHeight,
+            groupFooters,
+            onRowClick: clickable ? (row, index) => click.current?.(row, index) : undefined
+        });
+
+        grid.current = mounted;
+        shown.current = data;
+
+        return () => {
+            mounted.destroy();
+            if (grid.current === mounted) grid.current = null;
+        };
+    }, [layout, table, rowHeight, groupFooters, clickable]);
+
+    useEffect(() => {
+        if (!grid.current || shown.current === data) return;
+
+        grid.current.setData(data ?? {});
+        shown.current = data;
+    }, [data]);
+
+    useImperativeHandle(ref, () => ({
+        get rowCount() { return grid.current?.rowCount ?? 0; },
+        scrollToRow: (n) => grid.current?.scrollToRow(n),
+        refresh: () => grid.current?.refresh()
+    }), []);
 
     return createElement('div', { ref: element, className, style });
 });
