@@ -379,7 +379,9 @@ function text(env, i, ox, oy, padX) {
     textLines(env, lines, {
         font, size,
         left: x + padX, width: inner, top: y,
-        align: measured.align
+        align: measured.align,
+        /** a justified paragraph's last line is set as it falls, as CSS does */
+        ends: measured.align === 'justify' ? paragraphEnds(i.text ?? '', lines, inner, measured, fitted) : null
     });
 
     if (fitted) ctx.restore();
@@ -769,13 +771,52 @@ function groupBandRow(env, band, x, y, width) {
  * Lines of text, one under the next at line-height 1.3, each placed by
  * `align` within `width`. The fill style is the caller's.
  */
-function textLines(env, lines, { font, size, left, width, top, align }) {
+function textLines(env, lines, { font, size, left, width, top, align, ends = null }) {
     const { ctx } = env;
 
     setFont(ctx, font);
 
     const lineHeight = size * LINE_HEIGHT_RATIO;
     const baseline = baselineIn(env, font, size, lineHeight);
+
+    /**
+     * Justified: every line but a paragraph's last is spread to the full
+     * width, the room left over shared between the gaps between its words.
+     * Each word is drawn where it falls, so the vector PDF - which records
+     * this drawing - justifies the same way without knowing it.
+     */
+    if (align === 'justify') {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        lines.forEach((text, n) => {
+            if (text === '') return;
+            const y = top + n * lineHeight + baseline;
+            const words = text.trim().split(/\s+/);
+
+            if (ends?.has(n) || words.length < 2) {
+                ctx.fillText(text, left, y);
+                return;
+            }
+
+            const widths = words.map(word => ctx.measureText(word).width);
+            const used = widths.reduce((a, b) => a + b, 0);
+            const gap = (width - used) / (words.length - 1);
+
+            /** a line that would have to squeeze its words together is left as it fell */
+            if (!(gap > 0)) {
+                ctx.fillText(text, left, y);
+                return;
+            }
+
+            let x = left;
+            words.forEach((word, k) => {
+                ctx.fillText(word, x, y);
+                x += widths[k] + gap;
+            });
+        });
+        return;
+    }
 
     const where = align === 'right' || align === 'end'
         ? 'right'
@@ -789,6 +830,28 @@ function textLines(env, lines, { font, size, left, width, top, align }) {
     lines.forEach((text, n) => {
         if (text !== '') ctx.fillText(text, x, top + n * lineHeight + baseline);
     });
+}
+
+
+/**
+ * Which of a justified text's lines end a paragraph, and so are not spread:
+ * the last line of each run of text between hard line breaks. Found by
+ * wrapping each paragraph on its own, which is what wrapLines does inside -
+ * so the counts line up with the lines being drawn. A fitted text was wrapped
+ * by the engine at its own size; only its last line is left alone.
+ * @returns {Set<number>}
+ */
+function paragraphEnds(text, lines, width, style, fitted) {
+    const ends = new Set([lines.length - 1]);
+    if (fitted) return ends;
+
+    let at = -1;
+    for (const paragraph of String(text).split('\n')) {
+        at += Math.max(1, wrapLines(paragraph, width, style).length);
+        ends.add(at);
+    }
+
+    return ends;
 }
 
 

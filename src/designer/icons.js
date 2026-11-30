@@ -121,6 +121,7 @@ export const ICONS = {
     alignLeft: wrap(`<path d="M2.75 4h10.5M2.75 8h6.5M2.75 12h8.5"/>`),
     alignCenter: wrap(`<path d="M2.75 4h10.5M4.75 8h6.5M3.75 12h8.5"/>`),
     alignRight: wrap(`<path d="M2.75 4h10.5M6.75 8h6.5M4.75 12h8.5"/>`),
+    alignJustify: wrap(`<path d="M2.75 4h10.5M2.75 8h10.5M2.75 12h10.5"/>`),
 
     /** which way a line runs */
     horizontal: wrap(`<path d="M2.5 8h11"/>`),

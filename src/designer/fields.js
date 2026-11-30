@@ -55,6 +55,12 @@ const ALIGNMENTS = [
     { label: 'Right', value: 'right', icon: 'alignRight' }
 ];
 
+/** a paragraph can also be justified; a table cell, one line of a figure, cannot sensibly */
+const TEXT_ALIGNMENTS = [
+    ...ALIGNMENTS,
+    { label: 'Justify', value: 'justify', icon: 'alignJustify' }
+];
+
 const IMAGE_FITS = [
     { label: 'Fit inside', value: 'contain' },
     { label: 'Fill and crop', value: 'cover' },
@@ -328,7 +334,7 @@ export function fieldsFor(item) {
                 num('style.fontSize', 'Size', { min: 1 }),
                 { key: 'style.fontWeight', label: 'Weight', type: 'choice', options: WEIGHTS, half: true },
                 { key: 'style.fontStyle', label: 'Style', type: 'choice', options: STYLES, half: true },
-                { key: 'style.align', label: 'Align', type: 'choice', options: ALIGNMENTS, half: true, segmented: true },
+                { key: 'style.align', label: 'Align', type: 'choice', options: TEXT_ALIGNMENTS, half: true, segmented: true },
                 { key: 'style.color', label: 'Colour', type: 'color' }
             ]
         }

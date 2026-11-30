@@ -19,6 +19,9 @@ export type ItemType = 'text' | 'table' | 'line' | 'box' | 'image';
 
 export type Align = 'left' | 'center' | 'right';
 
+/** a text item may also be justified: every line but a paragraph's last spread to the full width */
+export type TextAlign = Align | 'justify';
+
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'double';
 
 /** a table's grid and a box's border may also be turned off */
@@ -124,7 +127,7 @@ export interface TextStyle {
     fontWeight?: string;
     fontStyle?: string;
     color?: string;
-    align?: Align;
+    align?: TextAlign;
     background?: string | null;
     border?: string | null;
     padding?: number;
