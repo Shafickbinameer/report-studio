@@ -11,6 +11,8 @@ import { group } from './group.js';
 import { measureInPlace } from './measure.js';
 import { paginateInPlace } from './paginate.js';
 import { tablesOf } from './tables.js';
+import { buildLabels, buildLetters } from './modes.js';
+import { assertLayout } from './validate.js';
 
 export { resolve } from './resolve.js';
 export { group } from './group.js';
@@ -50,6 +52,16 @@ export { highlightFor, cellHighlight, describeHighlight } from './highlight.js';
  */
 export function buildPages(layout, data, options = {}) {
     const payload = withParams(layout, data, options?.params);
+
+    /** a sheet of labels, or a letter per record: modes.js */
+    if (layout?.mode === 'labels') {
+        assertLayout(layout, 'buildPages');
+        return buildLabels(layout, payload);
+    }
+    if (layout?.mode === 'letter') {
+        assertLayout(layout, 'buildPages');
+        return buildLetters(layout, payload, (one, record) => buildPages(one, record, { ...options, params: undefined }));
+    }
 
     /**
      * resolve and group each hand back a layout of their own, so the stages

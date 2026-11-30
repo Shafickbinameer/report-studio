@@ -86,6 +86,63 @@ export function paginateInPlace(json) {
 
 
 /**
+ * Pages whose detail is laid out by someone else - a sheet of labels - with
+ * everything else a page has done here as for any report: the page header and
+ * footer in their zones, the report header on the first page, {page} and
+ * {totalPages}, page totals and showOn.
+ *
+ * `fill` is asked for each page's detail items in turn, given the page's
+ * detail zone, and says null when there is nothing left to place. Items are
+ * in the detail band's own space, as a band's always are.
+ *
+ * @param {object} json a measured layout: its header and footer bands are used
+ * @param {(zone: {top: number, height: number}, pageNO: number) => object[]|null} fill
+ * @returns {object} json, with its pages
+ */
+export function paginateWith(json, fill) {
+    const find = (type) => json.bands.find(b => b.type === type);
+
+    const context = {
+        page: json.page,
+        bands: json.bands,
+        assignedBands: {
+            reportHeader: find('reportHeader'),
+            pageHeader: find('pageHeader'),
+            pageFooter: find('pageFooter'),
+            detail: find('detail')
+        }
+    };
+    context.availableHeight = calAvailableHeight(json.page);
+    context.regionsFor = (pageNO) => pageRegions({
+        bands: context.assignedBands,
+        contentHeight: context.availableHeight,
+        isFirstPage: pageNO === 1,
+        isLastPage: false
+    });
+
+    const detail = context.assignedBands.detail ?? { type: 'detail', items: [] };
+    const pages = [];
+
+    /** a guard: a fill that never says it is done is a bug, not a report of a million pages */
+    for (let pageNO = 1; pageNO <= 100000; pageNO++) {
+        const page = newPage(pageNO, context);
+        const items = fill(page.regions.detail, pageNO);
+
+        if (items === null && pages.length > 0) break;
+
+        page.bands.push({ ...detail, items: items ?? [], measuredHeight: page.regions.detail.height });
+        pages.push(page);
+
+        if (items === null) break;
+    }
+
+    anchorBands(pages);
+    json.pages = resolve(pages, json);
+    return json;
+}
+
+
+/**
  * How many rows starting at `from` fit in `room` px.
  *
  * A table used to be sliced with a division, because every row was the same
