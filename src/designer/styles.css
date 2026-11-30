@@ -42,6 +42,13 @@
   flex-direction: column;
   height: 100%;
   max-height: 100vh;
+  /*
+   * Nothing of the designer's lies outside it - its dialogs and lists are
+   * fixed to the window - so whatever slips past its own areas is cut off
+   * here rather than making the host page scroll. clip, not hidden: it makes
+   * no scroll box, so focusing a field can never scroll the designer itself.
+   */
+  overflow: clip;
   background-color: var(--backdrop);
 }
 
@@ -594,6 +601,14 @@
   flex: none;
   width: var(--dz-panel);
   overflow-y: auto;
+  /**
+   * What the rail positions - the screen-reader labels (.dz-sr) among them -
+   * is placed against the rail and scrolls and clips with it. Unpositioned,
+   * those labels were placed against the window instead: a long rail (a
+   * labels report, with its Labels section) left them below the window's
+   * bottom edge, and the whole designer scrolled up into empty space.
+   */
+  position: relative;
   /**
    * The scrollbar's room is kept whether or not the rail needs it. A box's
    * rail fits and the report's does not, and where scrollbars take up width -
