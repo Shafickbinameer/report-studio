@@ -1351,7 +1351,7 @@ describe('problems are said in the corner', () => {
         d.layout.page = {};
         d.redraw();
 
-        expect(toast().textContent).toMatch(/page\.width/);
+        expect(toast().textContent).toMatch(/Page setup: width must be/);
     });
 });
 

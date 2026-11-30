@@ -18,7 +18,7 @@ export { resolve } from './resolve.js';
 export { group } from './group.js';
 export { measure } from './measure.js';
 export { paginate } from './paginate.js';
-export { validateLayout, ReportError } from './validate.js';
+export { validateLayout, explainIssues, ReportError } from './validate.js';
 export { search, searchPages } from './search.js';
 export { pageRegions, bandZoneHeight, resolveHeight, DEFAULT_BAND_HEIGHTS } from './regions.js';
 export { toCSV, toReportCSV, reportFilename, reportTables } from './csv.js';

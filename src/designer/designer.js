@@ -12,7 +12,7 @@
  * fetch. This module knows about a layout object and a DOM node.
  */
 
-import { validateLayout } from '../engine/validate.js';
+import { validateLayout, explainIssues } from '../engine/validate.js';
 import { allFields, allReportFields, fieldsFor, reportFields } from './fields.js';
 import { blankLayout, isEmptyLayout } from './blank.js';
 import {
@@ -370,7 +370,7 @@ export function createDesigner({
             || issues.length === 0
             || sameIssues(issues, state.dismissed);
 
-        toasts.innerHTML = hidden ? '' : drawProblems(issues);
+        toasts.innerHTML = hidden ? '' : drawProblems(explainIssues(state.layout, issues));
 
         /** a layout that validates forgets the dismissal, so the next fault is announced */
         if (issues.length === 0) state.dismissed = null;

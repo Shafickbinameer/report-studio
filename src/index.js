@@ -21,6 +21,7 @@ export {
     measure,
     paginate,
     validateLayout,
+    explainIssues,
     ReportError,
     search,
     searchPages,

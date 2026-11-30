@@ -54,11 +54,126 @@ export const IMAGE_FITS = ['contain', 'cover', 'fill'];
 
 /** Thrown for a layout the engine cannot work with. */
 export class ReportError extends Error {
-    constructor(message, issues = []) {
-        super(issues.length ? `${message}\n  - ${issues.join('\n  - ')}` : message);
+    constructor(message, issues = [], explained = null) {
+        const lines = explained ?? issues;
+        super(lines.length ? `${message}\n  - ${lines.join('\n  - ')}` : message);
         this.name = 'ReportError';
         this.issues = issues;
+        /** the same issues, each naming the band and item it is about - see explainIssues */
+        this.explained = explained ?? issues;
     }
+}
+
+
+/** how a band is named to a person */
+const BAND_NAMES = {
+    reportHeader: 'Report header', pageHeader: 'Page header', groupHeader: 'Group header',
+    detail: 'Detail', groupFooter: 'Group footer', pageFooter: 'Page footer', reportFooter: 'Report footer'
+};
+
+
+/**
+ * validateLayout's issues, said so a person can find what each is about:
+ *
+ *   bands[1].items[2].style.borderWidth must be a number of pixels greater than zero
+ *
+ * becomes
+ *
+ *   Detail band › box "frame": style.borderWidth must be a number of pixels
+ *   greater than zero - it is 0
+ *
+ * The band by its name, the item by its type and id, a column by its label, a
+ * group level by what it groups by - and the value that was refused, when the
+ * message did not already say it. validateLayout's own wording is left as it
+ * is, since a host may match on it; this is what the designer shows and what
+ * a ReportError says.
+ *
+ * @param {object} layout the layout the issues are about
+ * @param {string[]} issues validateLayout's
+ * @returns {string[]}
+ */
+export function explainIssues(layout, issues) {
+    return (issues ?? []).map(issue => explainIssue(layout, String(issue)));
+}
+
+
+function explainIssue(layout, issue) {
+    const names = [];
+    let node = layout;
+    let text = issue;
+
+    /** a table's grouping is reported by the table's id: start from that table */
+    const byTable = issue.match(/^table "([^"]*)"\.(.*)$/s);
+    if (byTable) {
+        const bands = Array.isArray(layout?.bands) ? layout.bands : [];
+        const band = bands.find(b => (b?.items ?? []).some(i => i?.type === 'table' && i.id === byTable[1]));
+        if (band) names.push(`${BAND_NAMES[band.type] ?? `"${band.type}"`} band`);
+        names.push(`table "${byTable[1]}"`);
+        node = band?.items.find(i => i?.type === 'table' && i.id === byTable[1]);
+        text = byTable[2];
+    }
+
+    const match = text.match(/^((?:layout\.)?[A-Za-z_$][\w$]*(?:\[\d+\]|\.[A-Za-z_$][\w$]*)*)(.*)$/s);
+    if (!match) return issue;
+
+    const [, path, rest] = match;
+    const steps = path.replace(/^layout\./, '').split(/\.|(?=\[)/).filter(Boolean);
+
+    /** the page's own settings are the page setup's */
+    if (!byTable && steps[0] === 'page') names.push('Page setup');
+
+    let owner = !byTable && steps[0] === 'page' ? 1 : 0;
+
+    for (let n = 0; n < steps.length; n++) {
+        const step = steps[n];
+        const index = step.startsWith('[') ? Number(step.slice(1, -1)) : null;
+        const parent = steps[n - 1];
+        node = node == null ? undefined : (index !== null ? node[index] : node[step]);
+
+        /** a group level's header or footer, named for what it is */
+        if (index === null && (step === 'header' || step === 'footer')
+            && /^\[\d+\]$/.test(parent ?? '') && steps[n - 2] === 'grouping') {
+            names.push(`group ${step}`);
+            owner = n + 1;
+            continue;
+        }
+
+        if (index === null || node == null || typeof node !== 'object') continue;
+
+        if (parent === 'bands') {
+            names.push(`${BAND_NAMES[node.type] ?? `"${node.type}"`} band`);
+            owner = n + 1;
+        } else if (parent === 'items') {
+            names.push(`${node.type ?? 'item'} "${node.id ?? `#${index + 1}`}"`);
+            owner = n + 1;
+        } else if (parent === 'columns') {
+            names.push(`column "${node.label || node.field || index + 1}"`);
+            owner = n + 1;
+        } else if (parent === 'grouping') {
+            names.push(`group level ${index + 1}${node.by ? ` (by ${node.by})` : ''}`);
+            owner = n + 1;
+        } else if (parent === 'params') {
+            names.push(`parameter "${node.name ?? index + 1}"`);
+            owner = n + 1;
+        }
+    }
+
+    const tail = steps.slice(owner);
+
+    if (names.length === 0) return issue;
+
+    const property = tail.join('.').replace(/\.\[/g, '[');
+    const said = /\bit is\b/.test(rest) || node === undefined || typeof node === 'object'
+        || rest.includes(`"${node}"`);
+    const value = said ? '' : ` - it is ${shortJSON(node)}`;
+
+    return `${names.join(' › ')}: ${property ? property : 'it'}${rest}${value}`;
+}
+
+
+function shortJSON(value) {
+    const text = JSON.stringify(value) ?? String(value);
+    return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
 
@@ -869,7 +984,7 @@ function validateLine(item, where, issues) {
 export function assertLayout(json, stage) {
     const issues = validateLayout(json);
     if (issues.length) {
-        throw new ReportError(`${stage}: the layout file is not usable`, issues);
+        throw new ReportError(`${stage}: the layout file is not usable`, issues, explainIssues(json, issues));
     }
 }
 

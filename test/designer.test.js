@@ -92,7 +92,8 @@ describe('createDesigner - a broken report', () => {
         mount({ version: 1, page: {}, bands: [] });
         const shown = root().querySelector('.dz-problems').textContent;
 
-        expect(shown).toMatch(/page\.width/);
+        /** issue #10: named for a person - the page setup, not layout.page */
+        expect(shown).toMatch(/Page setup: width must be/);
     });
 
     it('does not mistake a broken layout for a new report', () => {
