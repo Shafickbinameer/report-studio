@@ -1,6 +1,6 @@
 {
   "name": "report-studio",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Visual report designer and paginated report viewer for the browser. Zero runtime dependencies; plain JS, React components and a Vite plugin.",
   "repository": {
     "type": "git",
@@ -34,6 +34,7 @@
     "src/cli",
     "src/designer",
     "src/engine",
+    "src/grid",
     "src/preview",
     "src/react",
     "src/render",
@@ -67,6 +68,7 @@
     "./report.css": "./src/render/report.css",
     "./viewer.css": "./src/preview/styles.css",
     "./designer.css": "./src/designer/styles.css",
+    "./grid.css": "./src/grid/grid.css",
     "./package.json": "./package.json"
   },
   "scripts": {

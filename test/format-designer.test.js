@@ -558,3 +558,31 @@ describe('the editor\'s choices', () => {
         expect(shown('pattern')).toMatch(/\d/);
     });
 });
+
+
+describe('the Format Editor writes amounts in words (issue #10)', () => {
+    it('offers words, with a unit, hundredths, an ending and the letters', async () => {
+        mount();
+        designer.select({ band: 'detail', id: 'total' });
+        formatButton().click();
+
+        pickType('words');
+        expect(dialog().querySelector('[data-role="words-options"]').hidden).toBe(false);
+        expect(dialog().querySelector('[data-role="currency-options"]').hidden).toBe(true);
+        expect(dialog().querySelector('[data-role="negative"]').closest('.dz-field').hidden).toBe(true);
+
+        choose('grouping', 'indian');
+        for (const [role, value] of [['unit', 'Rupees'], ['subunit', 'Paise'], ['suffix', 'Only']]) {
+            const box = dialog().querySelector(`[data-role="${role}"]`);
+            box.value = value;
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        expect(sample()).toEqual(['Rupees One Lakh Twenty Thousand Fifty and Fifty Paise Only']);
+
+        await apply();
+        expect(item('total').format).toEqual({
+            type: 'words', grouping: 'indian', unit: 'Rupees', subunit: 'Paise', suffix: 'Only'
+        });
+        expect(validateLayout(designer.layout)).toEqual([]);
+    });
+});

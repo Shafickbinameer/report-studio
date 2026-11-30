@@ -244,6 +244,17 @@ export function wrapLines(text, width, style) {
     const lines = [];
 
     for (const paragraph of paragraphs) {
+        /**
+         * Most cells fit their column. A paragraph whole within the width wraps
+         * to itself - every shorter run of its words fits too - so one
+         * measurement answers what the loop below would ask once per word. On
+         * a 100,000-row table that is most of buildPages' time.
+         */
+        if (paragraph.trim() !== '' && measureText(paragraph, style) <= width) {
+            lines.push(paragraph.trimEnd());
+            continue;
+        }
+
         const words = paragraph.split(/(\s+)/).filter(w => w !== '');
 
         if (words.length === 0) {

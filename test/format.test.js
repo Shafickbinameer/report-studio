@@ -19,7 +19,7 @@ import { toXLSX } from '../src/engine/xlsx.js';
 import { toCSV } from '../src/engine/csv.js';
 import { search } from '../src/engine/search.js';
 import { render } from '../src/render/render.js';
-import { layout, text, table, band, run } from './helpers/layout.js';
+import { layout, text, table, band, run, runWithoutGroup } from './helpers/layout.js';
 
 beforeEach(() => {
     vi.spyOn(console, 'debug').mockImplementation(() => { });
@@ -436,7 +436,7 @@ describe('validating formats', () => {
 
         expect(validateLayout(json)).toEqual([
             'bands[0].items[0].columns[0].format.type "money" is not one of: ' +
-                'text, number, currency, percent, date, datetime',
+                'text, number, currency, percent, date, datetime, words',
             'bands[0].items[0].columns[0].format.grouping "chinese" is not one of: ' +
                 'international, indian, none',
             'bands[0].items[0].columns[0].format.decimals must be a whole number from 0 to 6'
@@ -454,5 +454,73 @@ describe('validating formats', () => {
         expect(validateLayout(json)).toEqual([
             'bands[1].items[0].format.negative "red" is not one of: minus, brackets, trailing'
         ]);
+    });
+});
+
+
+describe('an amount in words (issue #10)', () => {
+    const words = (value, extra = {}) => formatValue(value, { type: 'words', ...extra });
+
+    it('writes lakhs and crores under Indian grouping', () => {
+        expect(words(120050.5, { grouping: 'indian', unit: 'Rupees', subunit: 'Paise', suffix: 'Only' }))
+            .toBe('Rupees One Lakh Twenty Thousand Fifty and Fifty Paise Only');
+        expect(words(1000000000, { grouping: 'indian' })).toBe('One Hundred Crore');
+        expect(words(23456789, { grouping: 'indian', decimals: 0 }))
+            .toBe('Two Crore Thirty Four Lakh Fifty Six Thousand Seven Hundred Eighty Nine');
+    });
+
+    it('writes millions and billions otherwise, a fraction as a hundredth without a subunit', () => {
+        expect(words(1234567.89))
+            .toBe('One Million Two Hundred Thirty Four Thousand Five Hundred Sixty Seven and 89/100');
+        expect(words(2000000000, { decimals: 0 })).toBe('Two Billion');
+    });
+
+    it('works from the printed digits, not the float', () => {
+        expect(words(0.1 + 0.2, { subunit: 'Cents' })).toBe('Zero and Thirty Cents');
+        expect(words(12.5, { decimals: 0 })).toBe('Thirteen');
+    });
+
+    it('places the unit, says minus, and honours the zero style', () => {
+        expect(words(-15, { unit: 'Dollars', symbolPosition: 'after' })).toBe('Minus Fifteen Dollars');
+        expect(words(0)).toBe('Zero');
+        expect(words(0, { zero: 'blank' })).toBe('');
+        expect(words(0, { zero: 'dash' })).toBe('-');
+    });
+
+    it('cases the letters', () => {
+        expect(words(101, { letterCase: 'upper' })).toBe('ONE HUNDRED ONE');
+        expect(words(99, { letterCase: 'lower' })).toBe('ninety nine');
+        expect(words(99, { letterCase: 'sentence', suffix: 'Only' })).toBe('Ninety nine only');
+    });
+
+    it('leaves what is not a number as it is', () => {
+        expect(words('n/a')).toBe('n/a');
+        expect(words(null)).toBe('');
+    });
+
+    it('is text in a workbook, never a number format', () => {
+        expect(excelNumberFormat({ type: 'words' })).toBeNull();
+        expect(excelValue(10, { type: 'words' })).toBeNull();
+    });
+
+    it('describes itself on the rail', () => {
+        expect(describeFormat({ type: 'words', grouping: 'indian' }))
+            .toBe('Words · One Thousand Two Hundred Fifty and 50/100');
+    });
+
+    it('validates its own keys', () => {
+        const l = layout({ bands: [band('detail', [{ ...text('t'), format: { type: 'words', letterCase: 'shouting', unit: 5 } }])] });
+        const issues = validateLayout(l);
+        expect(issues.some(i => /letterCase "shouting"/.test(i))).toBe(true);
+        expect(issues.some(i => /unit must be text/.test(i))).toBe(true);
+
+        const ok = layout({ bands: [band('detail', [{ ...text('t'), format: { type: 'words', unit: 'Rupees', letterCase: 'upper' } }])] });
+        expect(validateLayout(ok)).toEqual([]);
+    });
+
+    it('prints through the whole engine', () => {
+        const l = layout({ bands: [band('detail', [{ ...text('t', { value: '{amount}' }), format: { type: 'words', grouping: 'indian', unit: 'Rupees', suffix: 'Only', decimals: 0 } }])] });
+        const html = render(runWithoutGroup(l, { amount: 150000 }));
+        expect(html).toContain('Rupees One Lakh Fifty Thousand Only');
     });
 });

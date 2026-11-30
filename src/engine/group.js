@@ -24,12 +24,17 @@
 import { ReportError } from './validate.js';
 import { tablesOf, datasetOf, groupingsOf, normalizeGrouping } from './tables.js';
 import { formatValue, percentFormat, toNumber } from './format.js';
-import { soleKey } from './resolve.js';
+import { soleKey, PAGE_TOTALS } from './resolve.js';
 import { highlightFor } from './highlight.js';
-import { calculatedRows } from './calculate.js';
+import { fillFormulas, isVisible, rowOverData, formulaOf } from './formula.js';
+import { calculatedRows, evaluateExpression } from './calculate.js';
+import { designHeight } from './measure.js';
 
 
 const REGEX = /\{([^{}]+)\}/g;
+
+/** bands with a zone of their own: an item hidden there leaves its space, nothing floats up into it */
+const ZONED = ['reportHeader', 'reportFooter', 'pageHeader', 'pageFooter'];
 
 
 export function group(resolvedJson, data) {
@@ -46,6 +51,14 @@ export function group(resolvedJson, data) {
      */
     const json = normalizeGrouping(resolvedJson);
     const bands = json.bands;
+
+    /**
+     * What is not drawn goes first, before anything binds rows to it: a table
+     * hidden because the host sent no rows for it must not then be asked for
+     * rows it was never sent.
+     */
+    hideInvisible(json, data);
+
     const tables = tablesOf(json);
 
     const groupings = new Map(groupingsOf(json).map(g => [g.table, g]));
@@ -67,7 +80,8 @@ export function group(resolvedJson, data) {
         const grouping = groupings.get(table);
 
         if (grouping) {
-            bindGroups(table, rows, grouping, datasetOf(table, json));
+            bindGroups(table, rows, grouping, datasetOf(table, json), data);
+            if (table.summary === true) summarise(table);
         } else {
             table.row = rows;
         }
@@ -78,6 +92,60 @@ export function group(resolvedJson, data) {
 
     aggregate(bands, scope);
     return json;
+}
+
+
+/**
+ * Takes out every item and column whose `visibleWhen` does not hold.
+ *
+ * Asked of the report's data, with sum() and the like over the first table's
+ * rows as the host sent them - the rows are not bound yet, and a condition is
+ * about what the host sent: a flag, a field of the header, whether a list has
+ * anything in it.
+ *
+ * An item hidden from a band that flows (the detail band) leaves a note of
+ * the space it was drawn in, as `band.collapsed`, and paginate.js closes that
+ * space up: the totals under a hidden address move up to where it would have
+ * been. In a band with a zone of its own - a page header, a report footer -
+ * the space is simply left empty, since nothing in it moves.
+ *
+ * A group band's items are asked per group, in bindGroups.
+ *
+ * @param {object} json the copy being grouped
+ * @param {object} data
+ */
+function hideInvisible(json, data) {
+    const first = tablesOf(json)[0];
+    const firstRows = first ? data?.[datasetOf(first, json)] : null;
+    const scope = { row: data, rows: Array.isArray(firstRows) ? firstRows : [] };
+
+    for (const band of json.bands) {
+        if (GROUP_SCOPED.includes(band.type) || !Array.isArray(band.items)) continue;
+
+        const kept = [];
+
+        for (const item of band.items) {
+            let shown = isVisible(item, scope);
+
+            if (shown && item.type === 'table' && Array.isArray(item.columns)) {
+                const rows = data?.[datasetOf(item, json)];
+                const columnScope = { row: data, rows: Array.isArray(rows) ? rows : [] };
+                const columns = item.columns.filter(column => isVisible(column, columnScope));
+
+                /** a table with every column hidden has nothing left to draw */
+                if (columns.length === 0) shown = false;
+                else if (columns.length !== item.columns.length) item.columns = columns;
+            }
+
+            if (shown) {
+                kept.push(item);
+            } else if (!ZONED.includes(band.type)) {
+                (band.collapsed ??= []).push({ y: item.y ?? 0, h: designHeight(item) });
+            }
+        }
+
+        if (kept.length !== band.items.length) band.items = kept;
+    }
 }
 
 
@@ -116,7 +184,7 @@ export function group(resolvedJson, data) {
  * @param {string|null} dataset the table's dataset name, which a group band's
  *   aggregate may carry as a prefix
  */
-function bindGroups(table, rows, grouping, dataset) {
+function bindGroups(table, rows, grouping, dataset, data) {
     const levels = grouping.levels;
     const leaves = [];
 
@@ -132,7 +200,8 @@ function bindGroups(table, rows, grouping, dataset) {
             const node = {
                 by: level.by,
                 key,
-                aggregates: groupAggregates(bands, groupRows, dataset, { all, parent: rows, table })
+                aggregates: groupAggregates(bands, groupRows, dataset, { all, parent: rows, table }),
+                ...groupConditions(bands, groupRows, data)
             };
             const chain = [...outer, node];
 
@@ -146,6 +215,8 @@ function bindGroups(table, rows, grouping, dataset) {
                 path: chain.map(n => n.key),
                 rows: groupRows,
                 aggregates: node.aggregates,
+                formulas: node.formulas,
+                hidden: node.hidden,
                 levels: chain
             });
         }
@@ -163,6 +234,90 @@ function bindGroups(table, rows, grouping, dataset) {
     });
 
     table.groups = leaves;
+}
+
+
+/**
+ * A grouped table's summary: its group footers and nothing else - one line
+ * per group from the same layout that prints every row.
+ *
+ * The groups keep everything they were given above - totals, formulas, which
+ * items are hidden - and give up their rows, the column labels and the group
+ * headers. Each keeps its first row as `firstRow`, which is what a footer's
+ * `{region}` is read from when there are no rows on the page to read it off.
+ *
+ * @param {object} table a grouped table, its groups bound
+ */
+function summarise(table) {
+    for (const leaf of table.groups ?? []) {
+        leaf.firstRow = leaf.rows[0];
+        leaf.rows = [];
+    }
+
+    table.showHeader = false;
+
+    for (const level of table.grouping ?? []) {
+        if (level) level.header = null;
+    }
+}
+
+
+/**
+ * What one group's bands say that depends on the group: the answer to every
+ * formula in them, and which of their items are hidden.
+ *
+ * Worked out here, once per group, for the reason aggregates are: paginate.js
+ * draws each group's bands from a template, and only this stage has both the
+ * group's rows and the report's data. A field is read off the group's first
+ * row, then off the data - so `{= if(row.region = "North", …)}` and a flag the
+ * host sent for the whole report both work; sum() and friends run over the
+ * group's own rows.
+ *
+ * Only what there is gets a key: a band with no formula and no condition adds
+ * nothing to every one of ten thousand groups.
+ *
+ * @param {object[]} bands the level's header and footer
+ * @param {object[]} rows the group's rows
+ * @param {object} data the report's data
+ * @returns {{formulas?: object, hidden?: string[]}}
+ */
+function groupConditions(bands, rows, data) {
+    const scope = { row: rowOverData(groupRow(rows[0]), data), rows };
+    const formulas = {};
+    const hidden = [];
+
+    for (const band of bands) {
+        for (const item of band.items ?? []) {
+            if (!isVisible(item, scope)) hidden.push(item.id);
+            if (item.type !== 'text' || typeof item.value !== 'string') continue;
+
+            for (const [, raw] of item.value.matchAll(REGEX)) {
+                const key = raw.trim();
+                const expression = formulaOf(key);
+                if (expression !== null && !(key in formulas)) {
+                    formulas[key] = evaluateExpression(expression, scope);
+                }
+            }
+        }
+    }
+
+    return {
+        ...(Object.keys(formulas).length ? { formulas } : {}),
+        ...(hidden.length ? { hidden } : {})
+    };
+}
+
+
+/**
+ * A group's row as an expression reads it: its own fields, and the same again
+ * under `row.` - `{row.region}` is how a group band says "this group's row" in
+ * so many words.
+ * @param {object|undefined} row
+ * @returns {object}
+ */
+function groupRow(row) {
+    if (!row || typeof row !== 'object') return { row: {} };
+    return 'row' in row ? row : { ...row, row };
 }
 
 
@@ -256,6 +411,10 @@ function aggregate(bands, scope) {
              * and leave "{authorizer}" printed literally on the report.
              */
             item.text = fillAggregates(item.text ?? item.value, scope, item);
+
+            /** formulas: fields off the data, sum() and friends over the first table's rows */
+            item.text = fillFormulas(item.text, { row: scope.data, rows: scope.rows }, item,
+                soleKey(item.value));
 
             /**
              * Every value the item prints is known now - its placeholders were
@@ -458,6 +617,9 @@ export function shownValue(item) {
 
 
 function parseAggregate(expr) {
+    /** a page total is added up page by page, in paginate.js */
+    if (PAGE_TOTALS.test(expr)) return null;
+
     const match = expr.match(/^(\w+)\((.*?)\)$/);
     if (!match) return null;
     return {
@@ -608,6 +770,21 @@ function sortedGroups(groups, sort) {
  */
 function compute(expr, rows) {
     if (expr.key === 'count') return rows.length;
+
+    /**
+     * first(field) and last(field): a field of the group's first or last row,
+     * as it is - a name, a date - for a group band that heads its rows with
+     * the customer's name or ends them with the last date. Blanks are passed
+     * over, as every other aggregate passes over them.
+     */
+    if (expr.key === 'first' || expr.key === 'last') {
+        const step = expr.key === 'first' ? 1 : -1;
+        for (let n = step > 0 ? 0 : rows.length - 1; n >= 0 && n < rows.length; n += step) {
+            const value = rows[n]?.[expr.field];
+            if (value !== null && value !== undefined && value !== '') return value;
+        }
+        return null;
+    }
 
     const values = rows
         .map(row => row?.[expr.field])

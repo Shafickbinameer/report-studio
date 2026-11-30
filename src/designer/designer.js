@@ -12,8 +12,10 @@
  * fetch. This module knows about a layout object and a DOM node.
  */
 
-import { validateLayout } from '../engine/validate.js';
-import { allFields, allReportFields, fieldsFor, reportFields } from './fields.js';
+import { validateLayout, explainIssues } from '../engine/validate.js';
+import {
+    allFields, allReportFields, fieldsFor, reportFields, addParam, removeParam, paramValues
+} from './fields.js';
 import { blankLayout, isEmptyLayout } from './blank.js';
 import {
     drawSheet, selectionBox, selectionBoxes, bandUnder, bandBox, drawGuides,
@@ -38,6 +40,10 @@ import {
 import { INDIAN_DEFAULTS, effectiveFormat } from '../engine/format.js';
 import { availableFields } from './tokens.js';
 import { sampleData, completeData } from './sample-data.js';
+import { askApi } from './api-dialog.js';
+import {
+    applyTransform, defaultDataset, fetchResponse, parseResponse
+} from './api-source.js';
 import { drawPreview } from './preview.js';
 import { createHistory } from './history.js';
 import { createStore, StoreError, toId } from '../shared/store.js';
@@ -245,7 +251,14 @@ export function createDesigner({
          * toast does not reopen on every keystroke. It comes back the moment
          * what is wrong changes - see sameIssues in toast.js.
          */
-        dismissed: null
+        dismissed: null,
+        /**
+         * What each parameter is previewed with, by name, as typed into the
+         * rail. Kept here rather than in the layout: a report is not saved
+         * with somebody's test date in it, and a blank box previews the
+         * default the report would print with.
+         */
+        previewParams: {}
     };
 
     const history = createHistory(state.layout);
@@ -319,7 +332,7 @@ export function createDesigner({
         const issues = validateLayout(state.layout);
 
         if (state.mode === 'preview') {
-            const run = drawPreview(state.layout, state.data);
+            const run = drawPreview(state.layout, state.data, { params: previewParams() });
 
             surface.innerHTML = run.markup;
             pages.textContent = run.error
@@ -366,7 +379,7 @@ export function createDesigner({
             || issues.length === 0
             || sameIssues(issues, state.dismissed);
 
-        toasts.innerHTML = hidden ? '' : drawProblems(issues);
+        toasts.innerHTML = hidden ? '' : drawProblems(explainIssues(state.layout, issues));
 
         /** a layout that validates forgets the dismissal, so the next fault is announced */
         if (issues.length === 0) state.dismissed = null;
@@ -477,7 +490,7 @@ export function createDesigner({
 
         panel.innerHTML = many > 1
             ? drawManyPanel(selectedItems())
-            : (item ? drawPanel(item, state.layout) : drawReportPanel(state.layout));
+            : (item ? drawPanel(item, state.layout) : drawReportPanel(state.layout, state.previewParams));
 
         panel.scrollTop = railScroll.get(showing) ?? 0;
         railShowing = showing;
@@ -619,7 +632,12 @@ export function createDesigner({
         state.mode = 'design';
         state.data = null;
 
-        if (nextId !== undefined) state.id = nextId;
+        /** and its data came from wherever it came from, not from this one's API */
+        if (nextId !== undefined) {
+            state.id = nextId;
+            apiSource = null;
+        }
+
         if (dirty !== undefined) state.dirty = dirty;
 
         drawMode();
@@ -1276,6 +1294,17 @@ export function createDesigner({
                 return;
             }
 
+            case 'add-param':
+                addParam(state.layout);
+                restructured('param:add');
+                return;
+
+            case 'remove-param':
+                if (removeParam(state.layout, Number(data?.index))) {
+                    restructured(`param:remove:${data.index}`);
+                }
+                return;
+
             case 'add-column':
                 if (item?.type !== 'table') return;
                 addColumn(item);
@@ -1462,12 +1491,47 @@ export function createDesigner({
 
         const generated = current == null;
 
+        /**
+         * Where the data was last loaded from, if it was: read from beside the
+         * data file, or remembered from earlier in this session for a report
+         * with no file to keep it in yet. A source that will not load is not
+         * worth stopping the dialog for - it only costs the Reload button.
+         */
+        let source = apiSource;
+
+        if (state.id && files.loadSource) {
+            source = await files.loadSource(state.id).catch(() => null) ?? apiSource;
+        }
+
+        /** set by Load from API; saved only if the dialog is saved */
+        let loaded = null;
+
         /** a table added since the file was written shows up with its rows */
         const edited = await askData(root, completeData(current, state.layout).data, {
-            id: state.id, generated
+            id: state.id,
+            generated,
+            loadFromApi: async () => {
+                const answer = await askApi(root, {
+                    layout: state.layout,
+                    source: loaded ?? source,
+                    headers: apiHeaders.get((loaded ?? source)?.url) ?? [],
+                    load: fetchSampleText
+                });
+
+                if (!answer) return null;
+
+                loaded = answer.source;
+                if (answer.source.url) apiHeaders.set(answer.source.url, answer.headers);
+
+                return answer.data;
+            },
+            reload: () => reloadFrom(loaded ?? source),
+            reloadable: () => Boolean((loaded ?? source)?.url)
         });
 
         if (!edited) return;
+
+        if (loaded) apiSource = loaded;
 
         if (!state.id) {
             return complain(new Error(
@@ -1476,9 +1540,74 @@ export function createDesigner({
 
         try {
             await files.saveData(state.id, edited);
+
+            if (loaded && files.saveSource) await files.saveSource(state.id, loaded);
         } catch (error) {
             complain(error);
         }
+    }
+
+
+    /**
+     * Where the report's data was last loaded from in this session, for a
+     * report not yet saved - the store keeps it once there is a file to keep
+     * it beside.
+     */
+    let apiSource = null;
+
+    /**
+     * Request headers typed into Load from API, by URL.
+     *
+     * Memory only, and on purpose. A header is very often a credential, and
+     * everything this designer writes lands in a project folder that is likely
+     * committed. Losing it when the designer closes is a small cost; finding a
+     * bearer token in a repository's history is not.
+     */
+    const apiHeaders = new Map();
+
+
+    /**
+     * Fetches a URL's response as text: through the dev server when there is
+     * one, because CORS stops most APIs being read from the page directly.
+     */
+    function fetchSampleText({ url, headers }) {
+        return fetchResponse({ url, headers }, {
+            proxy: typeof files.fetchSample === 'function'
+                ? (address, sent) => files.fetchSample(address, sent)
+                : null,
+            fetch: (...args) => (doc.defaultView ?? globalThis).fetch(...args)
+        });
+    }
+
+
+    /**
+     * Fetches a saved source again and applies its transform, for Reload.
+     *
+     * @param {object|null} source
+     * @returns {Promise<object>} the payload
+     * @throws {Error} with words fit to show beside the button
+     */
+    async function reloadFrom(source) {
+        if (!source?.url) throw new Error('There is no saved URL to reload from.');
+
+        const answer = await fetchSampleText({
+            url: source.url, headers: apiHeaders.get(source.url) ?? []
+        });
+
+        const parsed = parseResponse(answer.text);
+        if (parsed.error) throw new Error(parsed.error);
+
+        const { data, errors } = applyTransform(parsed.value, source, {
+            dataset: defaultDataset(state.layout)
+        });
+
+        if (errors.length) {
+            const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : '';
+            throw new Error(`The response no longer fits the transform: ${errors[0].message}${more}. ` +
+                `Open Load from API to change it.`);
+        }
+
+        return data;
     }
 
 
@@ -1504,7 +1633,8 @@ export function createDesigner({
         let paginated;
 
         try {
-            paginated = buildPages(state.layout, state.data ?? sampleData(state.layout));
+            paginated = buildPages(state.layout, state.data ?? sampleData(state.layout),
+                { params: previewParams() });
         } catch (error) {
             complain(error);
             return;
@@ -1926,7 +2056,11 @@ export function createDesigner({
         act,
         toggleBand,
         setBandHeight,
-        setBandFill
+        setBandFill,
+        setPreviewParam: (name, value) => {
+            if (value === '') delete state.previewParams[name];
+            else state.previewParams[name] = value;
+        }
     });
 
     /**
@@ -1945,17 +2079,31 @@ export function createDesigner({
             ? [active.selectionStart, active.selectionEnd]
             : null;
 
+        /** a column's or a parameter's control is found again by its place, too */
+        const column = active?.dataset?.column;
+        const param = active?.dataset?.param;
+
         drawRail();
 
         if (!key) return;
 
-        const again = panel.querySelector(`[data-field="${cssEscape(key)}"]:not([data-column])`);
+        const owner = column != null ? `[data-column="${cssEscape(column)}"]`
+            : param != null ? `[data-param="${cssEscape(param)}"]`
+                : ':not([data-column]):not([data-param])';
+
+        const again = panel.querySelector(`[data-field="${cssEscape(key)}"]${owner}`);
         if (!again) return;
 
         again.focus();
         if (caret && typeof again.setSelectionRange === 'function') {
             try { again.setSelectionRange(...caret); } catch { /* not a text control */ }
         }
+    }
+
+
+    /** the parameters a run of the report is given: what the rail's Preview with boxes say */
+    function previewParams() {
+        return paramValues(state.layout, state.previewParams);
     }
 
 
@@ -2077,12 +2225,28 @@ export function createDesigner({
         }
 
         /**
-         * ctrl+0 is the way back to 100% from wherever the z key has got to.
-         * The stepping itself is z's; ctrl +/- is left to the browser here,
-         * which is not something the viewer next door does - a report being
-         * arranged is scrolled and dragged far more than one being read, and a
-         * modifier on every zoom is one modifier too many for that.
+         * ctrl +/- steps the design's zoom and ctrl+0 goes back to 100%, as in
+         * the viewer next door and in every design tool. Left to the browser,
+         * ctrl +/- scaled the whole designer - bar, rail and all - rather than
+         * the page being designed, which is never what was meant.
+         *
+         * Taken even while a field has the caret: ctrl +/- types nothing, so
+         * there is nothing in the rail for it to break. `=` and `_` are the
+         * same keys with shift up or down, `+` and `-` also arrive from the
+         * number pad, and z / alt+z (above) still do the same without ctrl.
          */
+        if (key === '+' || key === '=') {
+            event.preventDefault();
+            stepZoom(1);
+            return;
+        }
+
+        if (key === '-' || key === '_') {
+            event.preventDefault();
+            stepZoom(-1);
+            return;
+        }
+
         if (key === '0') {
             event.preventDefault();
             setZoom(1);
@@ -2276,7 +2440,7 @@ function chrome(layout) {
         <div class="dz-bar-group dz-zoom-group">
             <button type="button" class="dz-tool" data-role="zoom-out"
                     data-action="zoom-out"
-                    title="Zoom out (alt+Z)" aria-label="Zoom out">&#8722;</button>
+                    title="Zoom out (ctrl+minus or alt+Z)" aria-label="Zoom out">&#8722;</button>
 
             <div class="dropdown" data-role="zoom-dropdown">
                 <button type="button" class="dropdown-trigger" data-role="zoom"
@@ -2299,7 +2463,7 @@ function chrome(layout) {
 
             <button type="button" class="dz-tool" data-role="zoom-in"
                     data-action="zoom-in"
-                    title="Zoom in (Z)" aria-label="Zoom in">&#43;</button>
+                    title="Zoom in (ctrl+plus or Z)" aria-label="Zoom in">&#43;</button>
         </div>
     </header>
 

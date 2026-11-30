@@ -11,10 +11,16 @@
  * the content of a page; this keeps the objects, the shared resources and the
  * cross-reference table. Streams are compressed as they are added, all at
  * once, and save() waits for them.
+ *
+ * A font the host handed in (a .ttf, for the text the built-in fonts cannot
+ * show) is embedded too: embedFont gives the page a name to select it by and
+ * keeps count of the glyphs drawn in it, and save() writes it cut down to
+ * those (pdf-font.js).
  */
 
 import { PT_PER_PX } from './units.js';
 import { deflate, pdfString, Writer } from './pdf.js';
+import { EmbeddedFont } from './pdf-font.js';
 
 
 /**
@@ -44,6 +50,7 @@ export class PdfDocument {
 
         this.pageIds = [];
         this.fonts = new Map();     // base font -> resource name
+        this.embedded = new Map();  // TrueTypeFont -> EmbeddedFont
         this.images = [];           // [name, id]
         this.states = new Map();    // 'ca 0.5' -> resource name
 
@@ -61,6 +68,24 @@ export class PdfDocument {
             this.fonts.set(baseFont, name);
         }
         return name;
+    }
+
+    /**
+     * A TrueType font to write text in, embedded once however many pages use
+     * it. Its `name` is what a content stream selects it with; the page
+     * records the glyphs it draws in it (EmbeddedFont.record), and only those
+     * go into the file.
+     *
+     * @param {import('./truetype.js').TrueTypeFont} font
+     * @returns {EmbeddedFont}
+     */
+    embedFont(font) {
+        let embedded = this.embedded.get(font);
+        if (!embedded) {
+            embedded = new EmbeddedFont(font, `E${this.embedded.size + 1}`);
+            this.embedded.set(font, embedded);
+        }
+        return embedded;
     }
 
     /**
@@ -188,6 +213,13 @@ export class PdfDocument {
             return `/${name} ${id} 0 R`;
         });
 
+        const add = (dict, stream) => {
+            const id = this.nextId++;
+            this.objects.set(id, stream ? { dict, stream } : { dict });
+            return id;
+        };
+        for (const font of this.embedded.values()) fonts.push(`/${font.name} ${font.write(add)} 0 R`);
+
         const states = [...this.states].map(([setting, name]) => `/${name} << /Type /ExtGState /${setting} >>`);
         const images = this.images.map(([name, id]) => `/${name} ${id} 0 R`);
 
@@ -210,7 +242,8 @@ export class PdfDocument {
         }));
 
         const out = new Writer();
-        out.text('%PDF-1.4\n%âãÏÓ\n');
+        /** 1.5 for the ActualText an embedded font's shaped text may carry; 1.4 is all the rest needs */
+        out.text(`%PDF-${this.embedded.size ? '1.5' : '1.4'}\n%âãÏÓ\n`);
 
         const offsets = [];
 

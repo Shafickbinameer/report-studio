@@ -244,7 +244,9 @@ describe('fieldsFor - a line', () => {
             .flatMap(s => s.fields)
             .find(f => f.key === 'style.thickness');
 
-        expect(field.min).toBe(1);
+        /** issue #10: a hairline is allowed, nothing is not */
+        expect(field.min).toBeGreaterThan(0);
+        expect(field.min).toBeLessThanOrEqual(0.5);
     });
 });
 

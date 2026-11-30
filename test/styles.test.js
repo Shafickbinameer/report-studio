@@ -33,7 +33,8 @@ const SHEETS = [
     'src/render/report.css',
     'src/designer/styles.css',
     'src/preview/chrome.css',
-    'src/preview/styles.css'
+    'src/preview/styles.css',
+    'src/grid/grid.css'
 ];
 
 /** braces inside comments and strings would skew the count */
@@ -323,6 +324,20 @@ describe('rules that reach further than they mean to', () => {
         expect(bar).not.toMatch(/position:\s*fixed/);
         expect(body).not.toMatch(/100vh/);
         expect(body).toMatch(/flex:\s*1/);
+    });
+
+    it('keeps what the rail positions inside the rail, so the window never scrolls', () => {
+        /**
+         * The rail's screen-reader labels are position: absolute. With the
+         * rail unpositioned they were placed against the window, not the rail
+         * - and a long rail (a labels report) left them below the window's
+         * edge, so the whole designer scrolled up into ~120px of empty space.
+         */
+        expect(ruleFor('.dz-panel .dz-sr')).toMatch(/position:\s*absolute/);
+        expect(ruleFor('.dz-panel')).toMatch(/position:\s*relative/);
+
+        /** and anything that slips past its own area is cut off at the designer's edge */
+        expect(ruleFor('.report-designer')).toMatch(/overflow:\s*clip/);
     });
 
     it('lets a host hide either screen with the hidden attribute', () => {

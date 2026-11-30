@@ -735,7 +735,7 @@ describe('a short choice as glyph buttons', () => {
         mount();
         select('t1');
 
-        expect(buttons('style.align').map(b => b.value)).toEqual(['left', 'center', 'right']);
+        expect(buttons('style.align').map(b => b.value)).toEqual(['left', 'center', 'right', 'justify']);
         expect(buttons('style.align').every(b => b.type === 'radio')).toBe(true);
         expect(panel().querySelector('[role="radiogroup"][aria-label="Align"]')).not.toBeNull();
     });
@@ -763,7 +763,7 @@ describe('a short choice as glyph buttons', () => {
 
         expect(checked('style.align')).toBe('center');
         /** the buttons keep their own values; only which is chosen moves */
-        expect(buttons('style.align').map(b => b.value)).toEqual(['left', 'center', 'right']);
+        expect(buttons('style.align').map(b => b.value)).toEqual(['left', 'center', 'right', 'justify']);
     });
 
     it('turns the page with the orientation buttons', () => {

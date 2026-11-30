@@ -42,6 +42,13 @@
   flex-direction: column;
   height: 100%;
   max-height: 100vh;
+  /*
+   * Nothing of the designer's lies outside it - its dialogs and lists are
+   * fixed to the window - so whatever slips past its own areas is cut off
+   * here rather than making the host page scroll. clip, not hidden: it makes
+   * no scroll box, so focusing a field can never scroll the designer itself.
+   */
+  overflow: clip;
   background-color: var(--backdrop);
 }
 
@@ -595,6 +602,14 @@
   width: var(--dz-panel);
   overflow-y: auto;
   /**
+   * What the rail positions - the screen-reader labels (.dz-sr) among them -
+   * is placed against the rail and scrolls and clips with it. Unpositioned,
+   * those labels were placed against the window instead: a long rail (a
+   * labels report, with its Labels section) left them below the window's
+   * bottom edge, and the whole designer scrolled up into empty space.
+   */
+  position: relative;
+  /**
    * The scrollbar's room is kept whether or not the rail needs it. A box's
    * rail fits and the report's does not, and where scrollbars take up width -
    * Windows, most Linux - every control in the rail used to widen by 16px and
@@ -988,6 +1003,12 @@
 
 .dz-panel .dz-field:focus-within > .dz-hint {
   display: block;
+}
+
+/* what is wrong with a condition, under its box and in line with the hint */
+.dz-panel .dz-field > .dz-parse-error {
+  min-height: 0;
+  margin: 0;
 }
 
 /* ---- colours: chip, hex, and a minus to take the colour off ---- */
@@ -2170,6 +2191,202 @@
   line-height: 1.4;
 }
 
+/**
+ * Load from API and Reload sit at the footer's left, apart from Cancel and
+ * Save: they fill the box, and only Save writes anything.
+ */
+.modal-actions .dz-actions-start {
+  display: flex;
+  gap: 8px;
+  margin-right: auto;
+}
+
+.dz-api-said:empty {
+  display: none;
+}
+
+/* ---------------- load from API ---------------- */
+
+.dz-api-card .dz-payload {
+  margin-top: 0;
+}
+
+/* header and mapping rows: boxes on one grid, the remove glyph at the end */
+.dz-api-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.dz-api-rows:empty {
+  display: none;
+}
+
+.dz-api-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1.4fr) 28px;
+  align-items: center;
+  gap: 6px;
+}
+
+.dz-api-header {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 28px;
+}
+
+.dz-api-from {
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.modal-card .dz-api-rows input[type="text"] {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: var(--surface-muted);
+  color: var(--ink);
+  font-family: "Courier Prime", monospace;
+  font-size: 12px;
+}
+
+.modal-card .dz-api-rows input[type="text"]:hover {
+  border-color: var(--border);
+}
+
+.modal-card .dz-api-rows input[type="text"]:focus-visible {
+  outline: none;
+  border-color: var(--accent-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+  background-color: var(--surface);
+}
+
+/* a mapping, with its field renames indented under it */
+.dz-api-map {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dz-api-field {
+  padding-left: 20px;
+}
+
+/* "Rename a field": a quiet text button, the mapping's own */
+.dz-api-link {
+  justify-self: start;
+  padding: 2px 0 2px 20px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dz-api-link::before {
+  content: "+";
+  margin-right: 4px;
+}
+
+.dz-api-link:hover {
+  color: var(--accent-ink);
+}
+
+.dz-api-link:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.dz-api-hint {
+  margin: 0 0 12px;
+  font-size: 11px;
+}
+
+/* Fetch: a secondary button, as the footer's are, with what happened beside it */
+.dz-api-fetch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dz-api-button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dz-api-button:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.dz-api-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.dz-api-button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.dz-api-status {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.dz-api-optional {
+  margin-left: 4px;
+  opacity: .7;
+}
+
+/* the result, as the report will get it: the payload box's type, read-only */
+.dz-api-preview {
+  min-height: 48px;
+  max-height: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: "Courier Prime", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.dz-api-note {
+  margin: -6px 0 0;
+  font-size: 11px;
+}
+
+.dz-api-errors {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dz-api-errors li {
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent-strong);
+  color: var(--accent-ink);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dz-api-errors li + li {
+  margin-top: 4px;
+}
+
 .modal-actions button:disabled {
   opacity: .5;
   cursor: default;
@@ -2574,6 +2791,7 @@ a.dz-tool[aria-disabled="true"]:hover {
  */
 .dz-format-track {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;

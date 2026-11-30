@@ -16,7 +16,43 @@ export type * from './layout.js';
  * Turns a layout file plus your data into a page list.
  * @throws {ReportError} when the layout or data cannot be used
  */
-export function buildPages(layout: Layout, data: ReportData): PaginatedReport;
+export function buildPages(layout: Layout, data: ReportData, options?: BuildOptions): PaginatedReport;
+
+export interface BuildOptions {
+    /** values for the layout's `params`, by name; read as `{param.name}` */
+    params?: Record<string, unknown>;
+    /** print every grouped table as its group footers only */
+    summary?: boolean;
+}
+
+export interface BuildProgress {
+    /** rows measured so far, of `total` */
+    done: number;
+    total: number;
+    phase: 'measure' | 'paginate';
+}
+
+/**
+ * buildPages a slice of rows at a time, handing the thread back between
+ * slices: the same result, with progress and a way to stop it.
+ */
+export function buildPagesAsync(layout: Layout, data: ReportData, options?: BuildOptions & {
+    onProgress?: (progress: BuildProgress) => void;
+    /** stops between slices; the promise rejects with an AbortError */
+    signal?: AbortSignal;
+    /** rows measured between pauses; 2000 by default */
+    slice?: number;
+}): Promise<PaginatedReport>;
+
+/** the data with the layout's parameters under `param`, defaults first, then `params` */
+export function withParams(layout: Layout, data: ReportData, params?: Record<string, unknown>): ReportData;
+
+/**
+ * validateLayout's issues, each naming the band, item, column or group level
+ * it is about, and the value that was refused:
+ * `Detail band › box "frame": style.borderWidth must be … - it is 0`
+ */
+export function explainIssues(layout: unknown, issues: string[]): string[];
 
 /** stage 1 of buildPages: fills in placeholders from the data */
 export function resolve(layout: Layout, data: ReportData): Layout;
@@ -39,9 +75,11 @@ export function validateLayout(layout: unknown): string[];
 
 /** thrown for a layout or data the engine cannot work with */
 export class ReportError extends Error {
-    constructor(message: string, issues?: string[]);
+    constructor(message: string, issues?: string[], explained?: string[] | null);
     name: 'ReportError';
     issues: string[];
+    /** the same issues, each naming what it is about - see explainIssues */
+    explained: string[];
 }
 
 export interface SearchOptions {
@@ -318,8 +356,43 @@ export function pdfImage(image: PdfImage): Promise<
 
 /* ---------------------------------------------------------------- render */
 
-/** a built report as HTML markup, with no viewer around it */
-export function render(paginated: PaginatedReport): string;
+/**
+ * Which pages to draw: indexes into the report's `pages` array (0 is the
+ * first, as in 1.4.0), drawn in the order given, or a range of printed page
+ * numbers as a person types it - "1-3, 5, 8-", "all" - drawn in page order. A
+ * page keeps the number the engine printed on it.
+ */
+export type PageSelection = number[] | string;
+
+/**
+ * A range as a person types it - "1-3, 5, 8-", "-4", "" or "all" for every
+ * page - as sorted, unrepeated, 1-based page numbers.
+ * @throws RangeError naming the part that is wrong and the pages there are
+ */
+export function parsePageRange(range: string, totalPages: number): number[];
+
+/** how far a long run has got; `phase` is 'pages', or 'images' while renderToCanvas loads a page's pictures */
+export interface RenderProgress {
+    done: number;
+    total: number;
+    phase?: 'pages' | 'images';
+}
+
+/**
+ * What the asynchronous renderers take for a long run: onProgress after each
+ * step, and a signal that cancels between pages - the promise then rejects
+ * with an AbortError DOMException (or the reason abort() was given).
+ */
+export interface RenderControl {
+    onProgress?: (progress: RenderProgress) => void;
+    signal?: AbortSignal;
+}
+
+/**
+ * a built report as HTML markup, with no viewer around it; `pages` picks some
+ * of them. Synchronous, so it takes no onProgress or signal
+ */
+export function render(paginated: PaginatedReport, options?: { pages?: PageSelection }): string;
 
 /** colours for what report.css leaves to its variables; a canvas has no stylesheet */
 export interface CanvasTheme {
@@ -335,7 +408,7 @@ export interface CanvasTheme {
 
 export const CANVAS_DEFAULTS: Readonly<Required<CanvasTheme>>;
 
-export interface RenderToCanvasOptions {
+export interface RenderToCanvasOptions extends RenderControl {
     /** which page, 0-based. Default 0 */
     page?: number;
     /** device pixels per page pixel: 2 for a sharp thumbnail, 203 / 96 for a 203 dpi printer. Default 1 */
@@ -354,8 +427,18 @@ export interface RenderToCanvasOptions {
  * have loaded. Needs a browser, or an OffscreenCanvas, or `options.canvas`.
  */
 export function renderToCanvas(
-    paginated: PaginatedReport, options?: RenderToCanvasOptions
+    paginated: PaginatedReport, options?: RenderToCanvasOptions & { pages?: undefined }
 ): Promise<HTMLCanvasElement | OffscreenCanvas>;
+
+/**
+ * Several pages, each on a canvas of its own, in order. They are all held at
+ * once: for hundreds of pages at print resolution, draw one at a time with
+ * `page`, or use reportToPDF.
+ */
+export function renderToCanvas(
+    paginated: PaginatedReport,
+    options: Omit<RenderToCanvasOptions, 'page' | 'canvas'> & { pages: PageSelection }
+): Promise<Array<HTMLCanvasElement | OffscreenCanvas>>;
 
 /**
  * One page drawn into a 2D context synchronously, in page pixels, under the
@@ -382,19 +465,111 @@ export const PDF_SCALE: number;
 /** a built report as PDF bytes, each page drawn with renderToCanvas */
 export function reportToPDF(
     paginated: PaginatedReport,
-    options?: Omit<RenderToCanvasOptions, 'page' | 'canvas' | 'waitForFonts'> & { title?: string; pages?: number[] }
+    options?: Omit<RenderToCanvasOptions, 'page' | 'canvas' | 'waitForFonts'> & { title?: string; pages?: PageSelection }
 ): Promise<Uint8Array>;
+
+/**
+ * A TrueType font read from its file (truetype.js). Only TrueType outlines
+ * (`glyf`) are read; a CFF-outline .otf, WOFF or WOFF2 throws an Error saying so.
+ */
+export interface TrueTypeFont {
+    /** the file's bytes, as given - to load the same font into a shaper */
+    readonly data: Uint8Array;
+    /** which font of a collection (.ttc) this is; 0 for a single font */
+    readonly index: number;
+    readonly family: string;
+    readonly postscriptName: string;
+    readonly unitsPerEm: number;
+    readonly numGlyphs: number;
+    /** OS/2 usWeightClass: 400 regular, 700 bold */
+    readonly weight: number;
+    readonly italicAngle: number;
+    /** OS/2 fsType; 0x0002 asks that the font not be embedded (reported, not enforced) */
+    readonly embedding: number;
+    /** the glyph a code point is drawn with; 0 when the font has none */
+    glyphFor(codePoint: number): number;
+    /** a glyph's advance, in font units */
+    advance(glyph: number): number;
+    /** whether the font has every (visible) character of a text */
+    covers(text: string): boolean;
+    /** the font cut down to these glyphs (and their composites' parts), numbering kept */
+    subset(glyphs: Iterable<number>): Uint8Array;
+}
+
+/**
+ * A TrueType font from its file's bytes, parsed once per buffer: the same
+ * ArrayBuffer or Uint8Array gives back the same font. `index` picks a font of a
+ * collection (.ttc).
+ */
+export function loadFont(data: ArrayBuffer | Uint8Array, options?: { index?: number }): TrueTypeFont;
+
+/** one glyph of shaped text, in font units */
+export interface ShapedGlyph {
+    /** the glyph id in the font */
+    glyph: number;
+    /** the UTF-16 index in the text of the first character this glyph is for (harfbuzz's cluster) */
+    cluster: number;
+    /** how far the pen moves after it */
+    xAdvance: number;
+    /** where the glyph sits from the pen, right and up. Default 0 */
+    xOffset?: number;
+    yOffset?: number;
+}
+
+/**
+ * Glyphs for a text in a font, left to right as they sit on the line, in font
+ * units - harfbuzz, as the host loads it (see the README for a harfbuzzjs
+ * adapter). Return null to leave the text to the package. harfbuzzjs's
+ * harfbuzzjs 0.x buffer.json() records ({ g, cl, ax, dx, dy }) are accepted as well.
+ */
+export type PdfShaper = (text: string, font: TrueTypeFont) => ShapedGlyph[] | null | undefined;
+
+/** a TrueType font for the vector PDF to write text in */
+export interface PdfFont {
+    /** the CSS family it is, matched case-insensitively against a text's font-family stack */
+    family: string;
+    /** the .ttf (or .ttc, with index) file's bytes */
+    data?: ArrayBuffer | Uint8Array;
+    /** or a font loadFont already read */
+    font?: TrueTypeFont;
+    /** 'bold' or 600 and over for a bold face. Default: what the font says of itself */
+    weight?: 'normal' | 'bold' | number | string;
+    /** 'italic' for an italic face. Default: what the font says of itself */
+    style?: 'normal' | 'italic' | string;
+    /** which font of a collection (.ttc). Default 0 */
+    index?: number;
+}
+
+export interface VectorPDFOptions extends Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> {
+    title?: string;
+    pages?: PageSelection;
+    /**
+     * fonts to write text in, embedded as real text (only the glyphs used).
+     * A text whose family stack names one is set in it, character by
+     * character down the stack as a browser picks; text the built-in fonts lack
+     * (the ₹ in a Helvetica line) falls back to any of these that has it
+     */
+    fonts?: PdfFont[];
+    /**
+     * shapes the scripts that need it (Kannada, Tamil, Malayalam, Devanagari,
+     * Arabic, Thai ...). Without one, those stay pictures drawn by the browser;
+     * Latin, Greek, Cyrillic and symbols need none
+     */
+    shaper?: PdfShaper;
+}
 
 /**
  * a built report as a vector PDF: selectable text in the built-in Helvetica,
  * Times or Courier, rules and boxes as lines, pictures embedded once. What the
  * built-in fonts cannot show (the rupee sign, a Tamil or Malayalam word) is
- * drawn by the browser and placed in the line as a picture, once per document;
- * a line in a web font is a picture whole
+ * written in one of `fonts` when one has it (and, for a script that needs
+ * shaping, there is a `shaper`); otherwise it is drawn by the browser and
+ * placed in the line as a picture, once per document. A line in a web font
+ * that is not one of `fonts` is a picture whole
  */
 export function reportToVectorPDF(
     paginated: PaginatedReport,
-    options?: Pick<RenderToCanvasOptions, 'theme' | 'loadImage' | 'waitForFonts'> & { title?: string; pages?: number[] }
+    options?: VectorPDFOptions & RenderControl
 ): Promise<Uint8Array>;
 
 /** a canvas's pixels as toPDF takes them */
@@ -410,6 +585,15 @@ export interface ViewerOptions {
     paginated: PaginatedReport;
     /** shown in the viewer's toolbar */
     title?: string;
+    /** passed on to reportToVectorPDF by the PDF export and print */
+    pdf?: Pick<VectorPDFOptions, 'fonts' | 'shaper'>;
+    /**
+     * Fetches a picture the page cannot load itself - one behind a login. Its
+     * answer is shown on screen and drawn in the PDF: a Blob, an address (a
+     * blob: URL, say), an <img>, or a canvas or ImageBitmap; null leaves the
+     * picture as it was.
+     */
+    loadImage?: (src: string) => Promise<Blob | string | CanvasImageSource | null>;
 }
 
 export interface ViewerHandle {
@@ -420,15 +604,29 @@ export interface ViewerHandle {
     find(query: string): void;
     /**
      * opens the print dialog - with the report's PDF in desktop Chromium
-     * browsers, the page itself elsewhere. The Print button spins meanwhile;
-     * settles once the dialog has been asked for
+     * browsers, the page itself elsewhere - for every page or the `pages`
+     * given, without asking which (the Print button and ctrl+P ask). The Print
+     * button spins meanwhile; settles once the dialog has been asked for, and
+     * rejects for pages the report does not have
      */
-    print(): Promise<void>;
+    print(options?: { pages?: PageSelection } & RenderControl): Promise<void>;
     /**
-     * writes the report as a vector PDF (reportToVectorPDF) and downloads it;
-     * the file follows a moment later. Opens the print dialog should writing fail
+     * writes the report, or the `pages` given, as a vector PDF
+     * (reportToVectorPDF) and downloads it; the file follows a moment later.
+     * Opens the print dialog should writing fail.
+     * @throws RangeError for pages the report does not have
      */
-    downloadPDF(): boolean;
+    downloadPDF(options?: { pages?: PageSelection } & RenderControl): boolean;
+    /**
+     * asks which pages to print ('print') or download as a PDF ('pdf') - all,
+     * the current one, or a range - then shows the PDF being written, page by
+     * page, with a Cancel that stops it
+     */
+    openPrintDialog(mode?: 'print' | 'pdf'): void;
+    /** closes the print dialog, cancelling the PDF it was writing */
+    closePrintDialog(): void;
+    /** whether the print dialog is open */
+    readonly printDialogOpen: boolean;
     /**
      * false when the report has nothing to write. The file follows a moment
      * later, once the Export button's spinner is on screen
@@ -479,6 +677,67 @@ export function createViewer(options: ViewerOptions): ViewerHandle;
 export function openViewerWindow(
     options: Omit<ViewerOptions, 'mount'> & WindowOptions
 ): (ViewerHandle & { window: Window }) | null;
+
+
+/* ---------------------------------------------------------------- grid */
+
+/** a row of data, as the host passed it */
+export type GridRow = Record<string, unknown>;
+
+export interface GridOptions {
+    /** the id of the table to show; the first table in the layout when absent */
+    table?: string;
+    /** every line's height in pixels; the table's own rowHeight when absent */
+    rowHeight?: number;
+    /** the grid's height: pixels, or any CSS length. Absent, it fills its container */
+    height?: number | string;
+    /**
+     * called with a data row and its index in the grid's order - group lines
+     * are not rows and are not counted
+     */
+    onRowClick?: (row: GridRow, index: number) => void;
+    /** added to the grid's own element */
+    className?: string;
+    /** draw each group's footer line where the layout has one; default true */
+    groupFooters?: boolean;
+}
+
+export interface GridHandle {
+    /** brings a data row (0-based, group lines not counted) to the top of the view */
+    scrollToRow(n: number): void;
+    /** new data for the same layout: regroups and redraws, keeping the scroll position */
+    setData(data: ReportData | GridRow[]): void;
+    /** redraws the rows in view, for rows changed in place, and re-reads the view's height */
+    refresh(): void;
+    /** removes the grid from its container and stops listening */
+    destroy(): void;
+    /** how many data rows the grid holds */
+    readonly rowCount: number;
+    /** the grid's own element, inside the container */
+    readonly element: HTMLElement;
+}
+
+/**
+ * The tallest the grid's scroll area is made, in pixels. A list taller than
+ * this - over ~357,000 rows of 28px - has its scroll position scaled, since
+ * browsers clip elements past 16-33 million pixels.
+ */
+export const MAX_SCROLL_HEIGHT: number;
+
+/**
+ * One table of a layout as a scrolling grid that draws only the rows in view,
+ * for data too large to page through. Link `report-studio/grid.css` beside it.
+ *
+ * @param data the payload keyed by dataset name, as buildPages takes it, or
+ *   the table's rows themselves
+ * @throws {ReportError} when there is no such table or no rows for it
+ */
+export function createGrid(
+    container: Element | string,
+    layout: Layout,
+    data: ReportData | GridRow[],
+    options?: GridOptions
+): GridHandle;
 
 export interface OpenedWindow {
     window: Window;

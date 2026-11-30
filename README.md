@@ -70,6 +70,34 @@ placeholder's key, a new image field. Values already in the file, including
 real figures you have typed in, are never changed. Your app never reads this
 file; it passes its own data to `buildPages`.
 
+### Sample data from an API
+
+To preview with real data instead of placeholders, open **Report data** (the
+data button in the toolbar) and choose **Load from API**. Either paste a JSON
+response you already have, or give a URL to fetch (GET), with optional request
+headers such as `Authorization`.
+
+An optional transform shapes the response into what the report reads — plain
+paths, nothing is evaluated:
+
+* **Use the part at** — a root path like `data.results` or `payload.items[0]`.
+* **Map to the report's names** — a dataset or key, and the path it comes from:
+  `invoiceRows` ← `data.lines`, with field renames inside each row such as
+  `qty` ← `quantity`.
+
+The first few rows of the result are previewed as you type, and any path that
+does not lead anywhere is named with what was there instead. **Apply** puts the
+result in the data box; **Save data** writes it. The URL, root path and mapping
+are saved beside the data as `sales-summary.source.json`, so **Reload** can
+fetch and transform it again later. Headers are kept in memory only while the
+designer is open and are never written to any file.
+
+Most APIs do not let a web page on localhost read their responses (CORS), so
+the designer fetches through its own server — `npx report-studio design` or the
+Vite plugin — which accepts http and https URLs only, with a 15 second timeout
+and a 5 MB limit. Without that server it fetches from the page directly, and if
+the API refuses, it says so; paste the response instead.
+
 The designer is a design-time tool. It reads and writes files inside `--dir`
 and nowhere else — keep it on localhost and do not run it in production.
 
@@ -214,12 +242,109 @@ the browser and placed in the line as a small picture, once per document. A
 line in a web font becomes a picture as a whole. From code, call
 `reportToVectorPDF(pages)`.
 
+#### Fonts in the PDF: ₹, Kannada, Tamil, Malayalam as real text
+
+To get that text as real text instead of pictures, pass the font files with
+`fonts`. The PDF embeds only the glyphs it uses, so a Kannada font of a few
+hundred kilobytes adds a few kilobytes to an invoice. The text can be
+selected, copied and searched.
+
+```js
+const kannada = await (await fetch('/fonts/NotoSansKannada-Regular.ttf')).arrayBuffer();
+const kannadaBold = await (await fetch('/fonts/NotoSansKannada-Bold.ttf')).arrayBuffer();
+
+const pdf = await reportToVectorPDF(pages, {
+    fonts: [
+        { family: 'Noto Sans Kannada', data: kannada },
+        { family: 'Noto Sans Kannada', data: kannadaBold, weight: 'bold' }
+    ],
+    shaper   // see below; needed for Kannada, not for ₹
+});
+```
+
+- A text item whose font family names one of these fonts is written in it.
+  The family is matched without regard to case, and each character goes to
+  the first font in the family list that has it, as in a browser. Give each
+  weight and style you use its own file. A bold or italic face is not faked.
+- Text that Helvetica, Times and Courier can't show, such as the ₹ in a
+  Helvetica line, also falls back to any of these fonts that has it.
+- Load the same files as web fonts (`@font-face`) too, so the page is
+  measured and wrapped in the font the PDF uses.
+- Only TrueType fonts (`.ttf`, or `.ttc` with `index`) are read. A `.otf` with
+  CFF outlines, WOFF and WOFF2 are refused with an error that says so. Noto
+  fonts are all available as `.ttf`.
+- The viewer's export and print take the same options:
+  `createViewer({ ..., pdf: { fonts, shaper } })`.
+
+Latin, Greek, Cyrillic and symbols such as ₹ need nothing more. Kannada, Tamil,
+Malayalam, Devanagari and the other Indic scripts, as well as Arabic and Thai,
+need *shaping*: letters change order and join into conjuncts, and marks are
+moved into place. That takes a real shaper, and Report Studio has no
+dependencies, so you pass one in. Without one, these scripts stay pictures as
+before (or `?` outside a browser).
+
+A shaper is a function `shaper(text, font)` that returns the glyphs, left to
+right, in font units:
+`[{ glyph, cluster, xAdvance, xOffset, yOffset }]`. Here `cluster` is the
+UTF-16 index of the first character the glyph stands for, and `font.data`
+holds the font file's bytes. Return `null` to leave a text to the package.
+This adapter uses [harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs) 1.x
+(`npm install harfbuzzjs`):
+
+```js
+import * as hb from 'harfbuzzjs';
+
+const hbFonts = new WeakMap();
+
+function shaper(text, font) {
+    let hbFont = hbFonts.get(font);
+    if (!hbFont) {
+        hbFont = new hb.Font(new hb.Face(new hb.Blob(font.data), font.index));
+        hbFonts.set(font, hbFont);
+    }
+
+    const buffer = new hb.Buffer();
+    buffer.addText(text);              // UTF-16, so clusters are UTF-16 indexes
+    buffer.guessSegmentProperties();   // script, language, direction
+    hb.shape(hbFont, buffer);
+
+    const positions = buffer.getGlyphPositions();
+    return buffer.getGlyphInfos().map((info, i) => ({
+        glyph: info.codepoint,          // a glyph id, after shaping
+        cluster: info.cluster,
+        xAdvance: positions[i].xAdvance,
+        xOffset: positions[i].xOffset,
+        yOffset: positions[i].yOffset
+    }));
+}
+```
+
+The same font object is passed in every time, so the adapter loads each font
+into harfbuzz only once.
+
+Copying shaped text gives back what was written in Chrome, Edge and Acrobat,
+which read the PDF's `ActualText`. Firefox's viewer (pdf.js) doesn't read it,
+so it copies the glyphs one by one, and a vowel sign that is drawn before its
+consonant comes out in drawn order.
+
 The toolbar's Print button (and ctrl+P) opens the browser's print dialog. In
 Chrome, Edge and other Chromium browsers on a computer, it hands the dialog
 that same PDF, so the dialog opens in about the time the PDF takes to write
 and only asks which printer. Firefox, Safari and phone browsers print the
 page itself, as before, which is slower for a long report. Printing from the
 browser's own menu also prints the page.
+
+For a report of more than one page, Print and Export's PDF first ask which
+pages: All, the current page, or a range such as `1-3, 5, 8-` (`8-` is page 8
+to the end). The range is checked as you type, and a page the report doesn't
+have is named before you press Print. Enter confirms and Escape cancels. While
+the PDF is written the dialog shows *Preparing page 12 of 340* with a Cancel
+button that stops it. Each page keeps the number it was built with, so page 5
+printed alone still says "Page 5 of 12".
+
+From code, `viewer.print({ pages: '2-4' })` and
+`viewer.downloadPDF({ pages: [0, 2] })` skip the question, and
+`viewer.openPrintDialog('print' | 'pdf')` asks it.
 
 For CSV, the viewer's export writes every table in the order they print. From
 code, `toCSV(pages, { table: 'refunds' })` writes one table, and
@@ -250,6 +375,38 @@ nothing to write); it embeds `data:` pictures only. `await toXLSXAsync(pages)`
 fetches URL pictures first, and `reportImageSources(pages)` lists the URLs it
 would fetch. Pass `{ report: false }` or `{ tables: false }` to leave a kind of
 sheet out, or `{ styled: false }` for plain data with bold headers.
+
+### Printing some pages
+
+`reportToVectorPDF`, `reportToPDF`, `renderToCanvas` and `render` take a
+`pages` option: a range string of page numbers as printed (1 is the first), or
+an array of indexes into `built.pages` (0 is the first).
+The async ones also take `onProgress` and `signal`:
+
+```js
+import { reportToVectorPDF, parsePageRange } from 'report-studio';
+
+const controller = new AbortController();
+
+const pdf = await reportToVectorPDF(built, {
+    pages: '1-3, 5',                       // or [0, 1, 2, 4]
+    onProgress: ({ done, total }) => console.log(`${done} of ${total}`),
+    signal: controller.signal              // controller.abort() stops it between pages
+});
+
+parsePageRange('1-3, 5, 8-', 10);          // [1, 2, 3, 5, 8, 9, 10]
+parsePageRange('12', 10);                  // RangeError: "12" is past the last page; pages run from 1 to 10.
+```
+
+* `onProgress({ done, total, phase })` is called after each page (`phase` is
+  `'pages'`). `renderToCanvas` for one page also reports each picture it loads,
+  with `phase: 'images'`.
+* A cancelled run rejects with an `AbortError` `DOMException`.
+* `renderToCanvas` with `pages` resolves to an array of canvases, one a page.
+* `render()` is synchronous, so it takes `pages` but not `onProgress` or
+  `signal`.
+* An array counts from 0, as it did in 1.4, so `[0]` is the first page. A
+  string counts the way a person reads the pages, so `'1'` is the first page.
 
 ### Grouping
 
@@ -344,6 +501,12 @@ offers:
 - **Date or Date & time:** a layout such as `dd/MM/yyyy`, `dd-MMM-yyyy` or
   `d MMMM yyyy`, or a pattern of your own built from `yyyy MM MMM dd HH hh mm
   ss a`.
+- **Words:** the amount written out, as on a cheque or an invoice's "amount
+  chargeable" line. Indian digit groups give lakh and crore (`One Lakh Twenty
+  Thousand`); the others give million and billion. Optional: a unit
+  (`Rupees`), placed before or after; hundredths (`Paise` - without them a
+  fraction prints as `and 50/100`); an ending (`Only`); and the letters' case
+  (`One Hundred`, `ONE HUNDRED`, `one hundred`, `One hundred`).
 - **As it comes:** no formatting, which is the default.
 
 A sample line shows real values as you choose. In the layout file, a format
@@ -352,6 +515,14 @@ sits on the item or the column:
 ```json
 { "field": "amount", "label": "Amount", "format": { "type": "currency", "decimals": 0 } }
 ```
+
+```json
+{ "type": "text", "value": "{grandTotal}",
+  "format": { "type": "words", "grouping": "indian", "unit": "Rupees", "subunit": "Paise", "suffix": "Only" } }
+```
+
+prints `Rupees One Lakh Twenty Thousand Fifty and Fifty Paise Only` for
+`120050.5`. In Excel it stays text.
 
 **The report's defaults.** How digits are grouped, the currency symbol and the
 date layout are set once for the whole report, under *Numbers and dates* on the
@@ -503,6 +674,169 @@ Each rule is a condition and a style:
   bold) and both Excel sheets all use the same rules. Excel cells are styled
   as printed; they aren't live Excel conditional formats.
 
+### Formulas and conditions
+
+Calculated columns, formulas in text and the conditions below all use one
+small language. Nothing in it is ever run as JavaScript.
+
+In the designer, the options in this section and the ones after it are on the
+rail: *Printing* on every item (Show when, Print on, Keep with next, Keep on
+one page), *Shows* and *Show when* on each column card, *Summary only* and
+*Keep each group on one page* under Grouping, and *Prints* (report, labels or
+letter), *Labels* and *Parameters* on the report rail. Values typed into a
+parameter's *Preview with* box are used by the preview only.
+
+| You write | Means |
+| --- | --- |
+| `qty`, `{qty}`, `customer.vip`, `lines[0].qty` | a field; braces are optional |
+| `12`, `"Paid"`, `'Paid'`, `true`, `false`, `null` | a number, text, yes, no, nothing |
+| `+ - * / %` | arithmetic |
+| `= != < <= > >=` (also `==` and `<>`) | comparisons: numbers as numbers, text ignoring case |
+| `and`, `or`, `not` (also `&&`, `\|\|`, `!`) | logic |
+| `if(test, then, else)` | `then` when the test holds, else `else` |
+| `isEmpty(x)` | whether `x` is nothing or blank text |
+| `round(x, 2)`, `abs(x)`, `min(a, b)`, `max(a, b)` | as you'd expect |
+| `sum(x)`, `avg(x)`, `min(x)`, `max(x)`, `count()` | over the rows in scope |
+
+A test holds when its value is something: not nothing, blank, zero, `false`
+or the text `"false"`.
+
+**A formula in a text item** is a placeholder that starts with `=`:
+
+```
+Status: {= if(balance > 0, "Due", "Paid") }
+{= if(sum(amount) > 100000, "Large order", "Order") }
+```
+
+In most bands, fields come from the report's data and `sum()` and the like
+run over the first table's rows. In a group header or footer, fields come from
+the group's row (then the data), and `sum()` runs over the group's rows. A
+number prints in the item's format; a yes/no test prints `Yes` or `No`.
+
+**A calculated column** can give text too:
+`"expression": "if({qty} >= 10, \"Bulk\", \"Single\")"`.
+
+**Show an item only when…** Give any item a `visibleWhen`:
+
+```json
+{ "type": "text", "id": "address", "value": "{customer.address}", "visibleWhen": "header.withAddress" }
+{ "type": "table", "id": "lines", "visibleWhen": "count() > 0" }
+```
+
+- An item hidden in the detail band closes up its space: what's under it
+  moves up. In a page or report header or footer, the space is left empty.
+- In a group header or footer, the condition is asked for each group, so a
+  "Top region" badge can show on some groups only.
+
+**Show a column only when…** A column takes `visibleWhen` too, e.g.
+`"visibleWhen": "sum(discount) > 0"` to show a Discount column only when
+some row has one. The other columns share its width.
+
+**Group rows in group bands.** In a group header or footer, `{region}` reads
+the group's row, as it always has. `{row.region}` says the same thing
+explicitly, and `{first(manager)}` and `{last(date)}` read the group's first
+and last non-blank values.
+
+### Parameters
+
+Values chosen when the report is printed - a meeting date, a branch, a
+"draft" flag. Declare them on the layout and read them as `{param.name}`, in
+text, formulas and conditions:
+
+```json
+"params": [
+  { "name": "meetingDate", "label": "Meeting date", "type": "date" },
+  { "name": "draft", "default": false }
+]
+```
+
+```js
+buildPages(layout, data, { params: { meetingDate: '2026-12-01' } });
+```
+
+A parameter that isn't passed prints its `default`. `type` (`text`, `number`
+or `date`) tells the designer what to ask for.
+
+### Page totals and page-only items
+
+For ledgers and statements that run over many pages:
+
+| Placeholder | Prints |
+| --- | --- |
+| `{pageTotal(amount)}` | this page's rows added up |
+| `{runningTotal(amount)}` | every page so far, this one included |
+| `{carriedForward(amount)}` | the same, for the foot of a page; blank on the last page |
+| `{broughtForward(amount)}` | every page before this one, for the top of the next; blank on page 1 |
+
+They add up every table on the page that has the field; `sales.amount` adds
+up only tables that read `sales`. They print in the item's format.
+
+To keep a whole line ("Carried forward: …") to the right pages, give the item
+`showOn`: `first`, `last`, `notFirst` or `notLast` (every page by default).
+
+```json
+{ "type": "text", "value": "Carried forward {carriedForward(amount)}", "showOn": "notLast" }
+```
+
+### Keeping things together
+
+- **`keepTogether: true` on a table** moves it to a new page rather than split
+  it, when it would fit on one page but not on what's left of this one.
+- **`keepTogether: true` on a group level** does the same for each of its
+  groups: header, rows, footer, and any groups inside.
+- **`keepWithNext: true` on an item** (a heading, say) moves it to the next
+  page with whatever is under it, rather than leave it alone at the bottom.
+
+Something taller than a whole page still splits, since it can't be kept
+together.
+
+### Summary reports
+
+`"summary": true` on a grouped table prints only its group footers: one line
+per group, with no rows, column labels or group headers. To print a summary of
+any layout without changing it, use `buildPages(layout, data, { summary: true })`.
+
+### Labels
+
+`"mode": "labels"` prints one record per label, several across and down each
+sheet, for address labels, price tags and badges. Draw one label in the detail
+band; it's repeated for every record of `dataset`:
+
+```json
+"mode": "labels",
+"dataset": "customers",
+"labels": { "width": 240, "height": 120, "gapX": 8, "gapY": 0 }
+```
+
+- `across` and `down` are worked out from the page, or set them yourself.
+- `skip` leaves that many labels blank at the start of the first sheet, for a
+  sheet that's already partly used.
+- A label reads its record's fields as `{name}` and the report's data as
+  usual (`{company.name}`).
+- Page headers and footers print around each sheet, with `{page}`.
+- Use a text item's `overflow: "shrink"` or `"ellipsis"` to keep long names
+  inside the label.
+
+### Letters (mail merge)
+
+`"mode": "letter"` builds every band again for each record of `dataset`, so
+each member, customer or tenant gets their own letter of one or more pages:
+
+```json
+"mode": "letter",
+"dataset": "members"
+```
+
+- Text reads the record's fields (`Dear {name},`) mid-sentence, as anywhere.
+- A table in the letter can read a list inside the record (`"dataset": "lines"`
+  reads `record.lines`).
+- `{page}` and `{totalPages}` count within each letter. Each page also carries
+  `letter` (which letter it belongs to) and `letterPage`.
+
+For long paragraphs, set a text item's alignment to **Justify** (`"align":
+"justify"`): every line but a paragraph's last is spread to the full width, on
+screen, on canvas and in the PDF.
+
 ### Images
 
 An image item can get its picture in two ways:
@@ -530,6 +864,29 @@ for PNG, JPEG, GIF, WebP, AVIF and BMP. Anything else, including `javascript:`
 and SVG `data:` URIs, is not drawn. Remote images must be reachable from the
 viewer's page. The viewer waits for images to finish loading before it prints.
 
+**A picture per row.** A table column with `"type": "image"` draws its field
+as a picture, fitted into the cell (`"fit"`: `contain`, `cover` or `fill`).
+Row heights stay as declared, so set the table's `rowHeight` to the size you
+want the pictures. The same URL rules apply.
+
+```json
+{ "field": "photo", "label": "Photo", "width": 80, "type": "image", "fit": "cover" }
+```
+
+**Pictures behind a login.** When your API only serves images with a token,
+give the viewer a `loadImage` hook. It's called once per address, and can
+return a Blob, a URL (such as a `blob:` URL), an `<img>`, or a canvas. The
+answer is shown on screen and drawn into the PDF. `renderToCanvas`,
+`reportToPDF` and `reportToVectorPDF` take a `loadImage` option too.
+
+```js
+createViewer({
+    mount: '#report',
+    paginated,
+    loadImage: async (src) => (await fetch(src, { headers: { Authorization: `Bearer ${token}` } })).blob()
+});
+```
+
 ### With a bundler
 
 Vite, webpack and the rest resolve bare names themselves, so there is no import
@@ -547,10 +904,87 @@ import 'report-studio/viewer.css';
 | `report-studio/viewer.css` | the viewer's styles, the report's included |
 | `report-studio/designer.css` | the designer's styles, likewise |
 | `report-studio/report.css` | the report alone, for drawing pages with no chrome |
+| `report-studio/grid.css` | the on-screen grid's styles |
 
 The stylesheets style only what the viewer and designer draw. Your page's
 fonts, margins and CSS variables are left alone. The toolbar rearranges itself
 when the viewer is narrow, whether it is on a phone or in a side panel.
+
+## Large reports
+
+**Building pages without freezing the page.** `buildPagesAsync` builds the
+same pages as `buildPages`, but measures rows a few thousand at a time and
+hands the thread back in between. A spinner keeps turning, `onProgress` says
+how far it has got, and an `AbortSignal` can stop it:
+
+```js
+import { buildPagesAsync } from 'report-studio';
+
+const paginated = await buildPagesAsync(layout, data, {
+    signal: controller.signal,
+    onProgress: ({ done, total, phase }) => bar.textContent = `${phase} ${done} of ${total} rows`
+});
+```
+
+Measuring rows is nearly all of a long report's build time. A cell that fits
+its column is now measured once rather than word by word: a 100,000-row table
+builds in about a second, and the built pages take around 13 MB.
+
+To print part of a long report with progress and a Cancel button, see
+[Printing some pages](#printing-some-pages).
+
+## Large tables: the grid
+
+Paginating 100,000 rows takes a while, and nobody reads them a page at a time.
+`createGrid` shows one table of a layout as a scrolling grid instead. It only
+draws the rows that are on screen, so a million rows use a few dozen elements.
+
+```js
+import { createGrid } from 'report-studio';
+import 'report-studio/grid.css';
+
+const grid = createGrid('#orders', layout, { sales }, {
+    height: 600,                       // or give the container a height
+    onRowClick: (row, index) => openOrder(row.id)
+});
+
+grid.scrollToRow(25_000);
+grid.setData({ sales: newer });        // regroups, keeps the scroll position
+grid.rowCount;                         // data rows, group lines not counted
+grid.destroy();
+```
+
+It reads the table the same way the printed report does:
+
+* **Which table:** the first in the layout, or the one whose id you pass as
+  `options.table`.
+* **Data:** the same payload `buildPages` takes, or the table's rows as a
+  plain array. Calculated columns are filled in.
+* **Columns:** labels, the printed widths, alignment, each column's `format`
+  over the report's format defaults, and the `highlight` / `rowHighlight` rules.
+* **Grouping:** group header lines (indented per level) and footer lines, in
+  the order the layout's `sort` asks for. A band's text is filled in for each
+  group, totals included, and placed where the band puts it. A header band
+  with no text shows the group's value instead. Pass `groupFooters: false` to
+  leave footers out.
+
+Things to know:
+
+* Every line is the same height: the table's `rowHeight`, or
+  `options.rowHeight`. Cells stay on one line and end in an ellipsis instead
+  of wrapping. A group band is one line however tall it was designed, and only
+  its text is drawn (lines, boxes and pictures are left out).
+* Browsers can't scroll an element taller than about 16 million pixels
+  (Firefox) or 33 million (Chrome, Safari). Past `MAX_SCROLL_HEIGHT` (10
+  million pixels, which is about 357,000 rows of 28px) the grid scales the
+  scroll position. Every row can still be reached, and the scroll bar covers
+  the whole list, but one pixel of scrolling moves more than one pixel of rows.
+* `refresh()` redraws the rows on screen after you change rows in place. To add
+  or remove rows, call `setData`.
+* For React there's `ReportGrid` in `report-studio/react`. It takes `layout`,
+  `data`, `table`, `rowHeight`, `groupFooters` and `onRowClick` as props. Give
+  it a height with `style`. New `data` goes to the same grid, and a `ref` gives
+  you `scrollToRow`, `refresh` and `rowCount`.
 
 ## React
 
@@ -583,7 +1017,8 @@ function SalesReport({ layout, sales }) {
 * A layout or data the engine can't use throws a `ReportError` while
   rendering. Wrap the component in an error boundary to show it.
 * A `ref` gives you the viewer's controls: `next()`, `prev()`, `show(index)`,
-  `find(text)`, `print()`, `downloadCSV()`, `downloadXLSX()`, `setZoom(n)`, `fitWidth()`, and
+  `find(text)`, `print()`, `downloadPDF()`, `downloadCSV()`, `downloadXLSX()`,
+  `openPrintDialog()`, `setZoom(n)`, `fitWidth()`, and
   `page`, `pageCount` and `zoom`.
 
 The designer is a separate import, like the plain-JS one:
@@ -685,6 +1120,22 @@ const layout: Layout = await fetch('./reports/sales-summary.json')
 
 `Layout`, `ReportItem`, `PaginatedReport`, `ViewerHandle`, `ReportStore`,
 `DesignerHandle` and the component props are all exported as types.
+
+## When a layout is wrong
+
+`validateLayout(layout)` lists everything wrong with a layout at once, and
+`buildPages` throws a `ReportError` for a layout it can't use. Each message
+names what it's about and the value that was refused:
+
+```
+Detail band › table "lines" › column "Qty": format.type "money" is not one of: text, number, …
+Detail band › box "frame": style.borderWidth must be a number of pixels greater than zero, such as 0.5 or 1 - it is 0
+```
+
+That's the form the designer shows, and a `ReportError` carries it as
+`error.explained`. `validateLayout`, `error.issues` and the error's message
+keep the plain path form (`bands[0].items[1].style.borderWidth …`) for code
+that matches on it; `explainIssues(layout, issues)` turns one into the other.
 
 ## Licence
 

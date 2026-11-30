@@ -14,11 +14,14 @@
 
 export {
     buildPages,
+    buildPagesAsync,
+    withParams,
     resolve,
     group,
     measure,
     paginate,
     validateLayout,
+    explainIssues,
     ReportError,
     search,
     searchPages,
@@ -75,6 +78,16 @@ export { render } from './render/render.js';
 export { renderToCanvas, drawPage, pageImageSources, loadImage, CANVAS_DEFAULTS } from './render/canvas.js';
 export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render/pdf.js';
 
+/** a TrueType font read once, to check it early or hand reportToVectorPDF's `fonts` a parsed font */
+export { loadFont } from './engine/truetype.js';
+
+/**
+ * Which pages to draw, as a person types it - "1-3, 5, 8-" - read into page
+ * numbers, with an error that says what is wrong. Every renderer above takes
+ * the same range as its `pages` option.
+ */
+export { parsePageRange } from './render/pages.js';
+
 /**
  * The viewer: paging, zoom, search, print, PDF, CSV and Excel over a page list.
  *
@@ -83,6 +96,13 @@ export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render
  * is included there, so that one file is enough.
  */
 export { createViewer, openViewerWindow } from './preview/viewer.js';
+
+/**
+ * One table of a report as a scrolling on-screen grid that draws only the rows
+ * in view - for data too large to page through. Link `report-studio/grid.css`
+ * beside it.
+ */
+export { createGrid, MAX_SCROLL_HEIGHT } from './grid/grid.js';
 
 /**
  * Opens a blank window with the host's stylesheets in it, ready to be mounted

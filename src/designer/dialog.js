@@ -197,6 +197,9 @@ const CLOSE_GLYPH = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none"
     aria-hidden="true" focusable="false"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 
 
+export { open as openDialog };
+
+
 function open(root, role, body, wire) {
     return new Promise(resolve => {
         /** created in the document the designer is mounted in, not always this one */
@@ -437,13 +440,64 @@ function discardMarkup(name) {
  * @param {object} [options]
  * @param {string|null} [options.id] the report's id, for naming the file
  * @param {boolean} [options.generated] whether this was derived rather than loaded
+ * @param {() => Promise<object|null>} [options.loadFromApi] opens Load from API
+ *   and resolves to the payload it produced, or null; absent, there is no button
+ * @param {() => Promise<object>} [options.reload] fetches the saved source again
+ * @param {() => boolean} [options.reloadable] whether there is a source to reload,
+ *   asked again after each load - a first load from a URL makes there be one
  * @returns {Promise<object|null>} the edited payload, or null if cancelled
  */
-export function askData(root, data, { id = null, generated = false } = {}) {
-    return open(root, 'data-dialog', dataMarkup(data, id, generated), (host, done) => {
+export function askData(root, data, {
+    id = null, generated = false, loadFromApi = null, reload = null, reloadable = () => false
+} = {}) {
+    const markup = dataMarkup(data, id, generated, { api: Boolean(loadFromApi) });
+
+    return open(root, 'data-dialog', markup, (host, done) => {
         const field = host.querySelector('[data-role="payload"]');
         const problem = host.querySelector('[data-role="parse-error"]');
         const confirm = host.querySelector('[data-role="confirm"]');
+        const loadButton = host.querySelector('[data-role="load-api"]');
+        const reloadButton = host.querySelector('[data-role="reload-api"]');
+        const said = host.querySelector('[data-role="api-status"]');
+
+        const showReload = () => {
+            if (reloadButton) reloadButton.hidden = !(reload && reloadable());
+        };
+
+        /**
+         * What came back from the API goes into the box rather than straight to
+         * disk: it is still the data dialog, and Save data is still the one
+         * button that writes. A load that looks wrong is then one Cancel away
+         * from never having happened.
+         */
+        const take = (payload, message) => {
+            field.value = JSON.stringify(payload, null, 2);
+            check();
+            said.textContent = message;
+            showReload();
+            field.focus();
+        };
+
+        loadButton?.addEventListener('click', async () => {
+            const payload = await loadFromApi();
+            if (payload) take(payload, 'Loaded from the API. Save data to keep it.');
+            else showReload();
+        });
+
+        reloadButton?.addEventListener('click', async () => {
+            reloadButton.disabled = true;
+            said.textContent = 'Fetching...';
+
+            try {
+                take(await reload(), 'Reloaded from the API. Save data to keep it.');
+            } catch (error) {
+                said.textContent = error?.message ?? String(error);
+            } finally {
+                reloadButton.disabled = false;
+            }
+        });
+
+        showReload();
 
         /**
          * Checked as it is typed rather than on submit: a payload someone has
@@ -482,7 +536,7 @@ export function askData(root, data, { id = null, generated = false } = {}) {
 }
 
 
-function dataMarkup(data, id, generated) {
+function dataMarkup(data, id, generated, { api = false } = {}) {
     const file = id ? `${id}.data.json` : 'a .data.json beside the report';
 
     return `
@@ -506,8 +560,15 @@ function dataMarkup(data, id, generated) {
             >${esc(JSON.stringify(data, null, 2))}</textarea>
 
         <p class="dz-parse-error" data-role="parse-error" aria-live="polite"></p>
+        ${api ? '<p class="modal-summary dz-api-said" data-role="api-status" aria-live="polite"></p>' : ''}
 
         <div class="modal-actions">
+            ${api ? `
+            <span class="dz-actions-start">
+                <button type="button" data-role="load-api">Load from API</button>
+                <button type="button" data-role="reload-api" hidden
+                        title="Fetch the saved URL again and apply the same transform">Reload</button>
+            </span>` : ''}
             <button type="button" data-role="cancel">Cancel</button>
             <button type="button" class="is-primary" data-role="confirm">Save data</button>
         </div>
@@ -746,7 +807,8 @@ const FORMAT_CHOICES = [
     { value: 'currency', label: 'Currency' },
     { value: 'percent', label: 'Percent' },
     { value: 'date', label: 'Date' },
-    { value: 'datetime', label: 'Date & time' }
+    { value: 'datetime', label: 'Date & time' },
+    { value: 'words', label: 'Words' }
 ];
 
 /** the values the sample line shows, per type: a big one, a negative, a zero */
@@ -754,6 +816,7 @@ const SAMPLES = {
     number: [1234567.891, -1500, 0],
     currency: [1234567.891, -1500, 0],
     percent: [0.1234, -0.05, 0],
+    words: [120050.5],
     date: ['2026-06-17'],
     datetime: ['2026-06-17T15:04:00']
 };
@@ -798,14 +861,19 @@ export function askFormat(root, current, defaults, { title = 'Format' } = {}) {
                 negative: value('negative'),
                 zero: value('zero'),
                 symbol: value('symbolChoice') === CUSTOM ? (value('symbol') ?? '').trim() : (value('symbolChoice') ?? ''),
-                symbolPosition: value('symbolPosition'),
-                pattern: chosen === CUSTOM ? (value('customPattern') || start.pattern) : chosen
+                /** the words' unit goes before or after them, as a symbol does its figure */
+                symbolPosition: type === 'words' ? value('unitPosition') : value('symbolPosition'),
+                pattern: chosen === CUSTOM ? (value('customPattern') || start.pattern) : chosen,
+                unit: (value('unit') ?? '').trim(),
+                subunit: (value('subunit') ?? '').trim(),
+                suffix: (value('suffix') ?? '').trim(),
+                letterCase: value('letterCase')
             };
         };
 
         const refresh = () => {
             const f = read();
-            const isNumber = ['number', 'currency', 'percent'].includes(f.type);
+            const isNumber = ['number', 'currency', 'percent', 'words'].includes(f.type);
             const isDate = f.type === 'date' || f.type === 'datetime';
 
             /** a date & time pattern list for a date & time, a date one for a date */
@@ -813,6 +881,11 @@ export function askFormat(root, current, defaults, { title = 'Format' } = {}) {
 
             host.querySelector('[data-role="number-options"]').hidden = !isNumber;
             host.querySelector('[data-role="currency-options"]').hidden = f.type !== 'currency';
+            host.querySelector('[data-role="words-options"]').hidden = f.type !== 'words';
+
+            /** words say "Minus" whatever the negative style, so it is not offered */
+            const negative = host.querySelector('[data-role="negative"]')?.closest('.dz-field');
+            if (negative) negative.hidden = f.type === 'words';
             host.querySelector('[data-role="date-options"]').hidden = !isDate;
             host.querySelector('[data-role="custom-row"]').hidden = value('pattern') !== CUSTOM;
             host.querySelector('[data-role="symbol-row"]').hidden = value('symbolChoice') !== CUSTOM;
@@ -887,8 +960,10 @@ function overrides(chosen, defaults) {
     const inherited = effectiveFormat({ type: chosen.type }, defaults);
     const keys = chosen.type === 'date' || chosen.type === 'datetime'
         ? ['pattern']
-        : ['decimals', 'grouping', 'negative', 'zero',
-            ...(chosen.type === 'currency' ? ['symbol', 'symbolPosition'] : [])];
+        : chosen.type === 'words'
+            ? ['decimals', 'grouping', 'zero', 'unit', 'subunit', 'suffix', 'letterCase', 'symbolPosition']
+            : ['decimals', 'grouping', 'negative', 'zero',
+                ...(chosen.type === 'currency' ? ['symbol', 'symbolPosition'] : [])];
 
     const format = { type: chosen.type };
     for (const key of keys) {
@@ -1001,6 +1076,37 @@ function formatMarkup(f, title) {
                            value="${esc(knownSymbol ? '' : f.symbol)}" maxlength="6"
                            spellcheck="false" placeholder="such as CHF">
                 </div>
+            </div>
+
+            <div class="dz-format-group" data-role="words-options">
+                <div class="dz-field">
+                    <label for="dz-format-unit">Unit</label>
+                    <input type="text" id="dz-format-unit" data-role="unit"
+                           value="${esc(f.unit ?? '')}" maxlength="24"
+                           spellcheck="false" placeholder="such as Rupees">
+                </div>
+                <div class="dz-field">
+                    <label for="dz-format-subunit">Hundredths</label>
+                    <input type="text" id="dz-format-subunit" data-role="subunit"
+                           value="${esc(f.subunit ?? '')}" maxlength="24"
+                           spellcheck="false" placeholder="such as Paise">
+                </div>
+                ${select('unitPosition', 'Unit goes', [
+                    { value: 'before', label: 'Before: Rupees Ten' },
+                    { value: 'after', label: 'After: Ten Dollars' }
+                ], f.symbolPosition)}
+                <div class="dz-field">
+                    <label for="dz-format-suffix">Ends with</label>
+                    <input type="text" id="dz-format-suffix" data-role="suffix"
+                           value="${esc(f.suffix ?? '')}" maxlength="24"
+                           spellcheck="false" placeholder="such as Only">
+                </div>
+                ${select('letterCase', 'Letters', [
+                    { value: 'title', label: 'One Hundred' },
+                    { value: 'upper', label: 'ONE HUNDRED' },
+                    { value: 'lower', label: 'one hundred' },
+                    { value: 'sentence', label: 'One hundred' }
+                ], f.letterCase ?? 'title')}
             </div>
 
             <div class="dz-format-group" data-role="date-options">

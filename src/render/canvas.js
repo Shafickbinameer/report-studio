@@ -24,6 +24,7 @@ import { formatValue } from '../engine/format.js';
 import { cellHighlight } from '../engine/highlight.js';
 import { wrapLines, measureText, fontString, LINE_HEIGHT_RATIO } from '../engine/text-metrics.js';
 import { columnWidths, CELL_PADDING } from '../engine/measure.js';
+import { pageIndexes, pacer, throwIfAborted } from './pages.js';
 
 
 /**
@@ -72,9 +73,20 @@ const ORDER = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFoot
  * @param {boolean} [options.waitForFonts] ask document.fonts for every face the
  *   page uses first (default true, where there is a document.fonts)
  * @param {object} [options.theme] colours for what report.css leaves to variables
- * @returns {Promise<HTMLCanvasElement|OffscreenCanvas>}
+ * @param {number[]|string} [options.pages] several pages rather than one - page
+ *   numbers as printed (1-based), or a range such as "1-3, 5" - each on a canvas
+ *   of its own; the promise then resolves to the array of them, in order
+ * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
+ *   told as each picture loads (phase 'images') and as each page is drawn ('pages')
+ * @param {AbortSignal} [options.signal] cancels between pictures and pages; the
+ *   promise then rejects with an AbortError
+ * @returns {Promise<HTMLCanvasElement|OffscreenCanvas|Array<HTMLCanvasElement|OffscreenCanvas>>}
  */
 export async function renderToCanvas(report, options = {}) {
+    if (options.pages !== undefined && options.pages !== null) return renderPages(report, options);
+
+    throwIfAborted(options.signal);
+
     const index = options.page ?? 0;
     const page = pageAt(report, index);
 
@@ -89,23 +101,76 @@ export async function renderToCanvas(report, options = {}) {
     const load = options.loadImage ?? loadImage;
     const images = new Map();
 
-    await Promise.all([...pageImageSources(page)].map(async (src) => {
+    const sources = [...pageImageSources(page)];
+    const progress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    let fetched = 0;
+
+    await Promise.all(sources.map(async (src) => {
         try {
             const picture = await load(src);
             if (picture) images.set(src, picture);
         } catch {
             /** a picture that will not load prints as an empty frame, as it does in HTML */
         }
+
+        progress?.({ done: ++fetched, total: sources.length, phase: 'images' });
     }));
 
+    throwIfAborted(options.signal);
+
     if (options.waitForFonts !== false) await loadFonts(pageFonts(page));
+
+    throwIfAborted(options.signal);
 
     const ctx = canvas.getContext('2d');
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     drawPage(ctx, report, index, { images, theme: options.theme });
 
+    progress?.({ done: 1, total: 1, phase: 'pages' });
+
     return canvas;
+}
+
+
+/**
+ * renderToCanvas with `pages`: each page drawn on a canvas of its own.
+ *
+ * A canvas each, rather than one long strip, because a strip of a long report
+ * is taller than any browser will make a canvas - and a canvas a page is what a
+ * printer that takes a bitmap per sheet, or a row of thumbnails, wants anyway.
+ * They are all held at once, so for hundreds of pages at print resolution draw
+ * them one at a time with `page`, or let reportToPDF do it.
+ */
+async function renderPages(report, options) {
+    if (options.canvas) {
+        throw new TypeError(
+            'renderToCanvas draws several pages onto canvases of its own: pass `canvas` with `page`, not with `pages`.');
+    }
+
+    if (options.page !== undefined) {
+        throw new TypeError('renderToCanvas takes `page` for one page or `pages` for several, not both.');
+    }
+
+    if (!Array.isArray(report?.pages)) {
+        throw new TypeError('renderToCanvas takes a buildPages result: it has no `pages` array.');
+    }
+
+    const which = pageIndexes(report, options.pages);
+    const pace = pacer(options, which.length);
+    const canvases = [];
+
+    pace.check();
+
+    for (const [count, index] of which.entries()) {
+        canvases.push(await renderToCanvas(report, {
+            ...options, pages: undefined, page: index, onProgress: undefined
+        }));
+
+        await pace.step(count + 1);
+    }
+
+    return canvases;
 }
 
 
@@ -197,8 +262,21 @@ export function pageImageSources(page) {
             if (item?.type === 'image') {
                 const src = itemImageSrc(item);
                 if (src) found.add(src);
-            } else if (item?.type === 'table' && Array.isArray(item.groups)) {
-                for (const g of item.groups) {
+            } else if (item?.type === 'table') {
+                /** an image column's pictures, one a row */
+                const pictured = (item.columns ?? []).filter(c => c?.type === 'image');
+                const rows = Array.isArray(item.groups)
+                    ? item.groups.flatMap(g => g.rows ?? [])
+                    : (item.row ?? []);
+
+                for (const column of pictured) {
+                    for (const row of rows) {
+                        const src = imageSrc(typeof row?.[column.field] === 'string' ? row[column.field] : '');
+                        if (src) found.add(src);
+                    }
+                }
+
+                for (const g of Array.isArray(item.groups) ? item.groups : []) {
                     const { headers, footers } = fragmentBands(g);
                     for (const band of [...headers, ...footers]) visit(band.items);
                 }
@@ -314,7 +392,9 @@ function text(env, i, ox, oy, padX) {
     textLines(env, lines, {
         font, size,
         left: x + padX, width: inner, top: y,
-        align: measured.align
+        align: measured.align,
+        /** a justified paragraph's last line is set as it falls, as CSS does */
+        ends: measured.align === 'justify' ? paragraphEnds(i.text ?? '', lines, inner, measured, fitted) : null
     });
 
     if (fitted) ctx.restore();
@@ -516,12 +596,20 @@ function table(env, i, ox, oy) {
             columns.forEach((column, c) => {
                 const head = r.kind === 'head';
 
+                /** an image column's cell holds a picture, not its address */
+                const picture = !head && column.type === 'image'
+                    ? imageSrc(typeof r.row?.[column.field] === 'string' ? r.row[column.field] : '')
+                    : null;
+
                 cells.push({
                     x: lefts[c], y, w: widths[c], h: r.height,
                     head,
+                    picture,
+                    fit: column.fit,
                     lit: head ? null : cellHighlight(i, column, r.row),
                     align: column.align,
-                    value: head ? column.label : formatValue(r.row?.[column.field], column.format),
+                    value: head ? column.label
+                        : picture !== null ? '' : formatValue(r.row?.[column.field], column.format),
                     lastColumn: c === columns.length - 1,
                     bottom: last
                 });
@@ -550,6 +638,21 @@ function table(env, i, ox, oy) {
     ctx.save();
     for (const c of cells) cellText(env, look, c);
     ctx.restore();
+
+    for (const c of cells) {
+        if (!c.picture) continue;
+
+        /** inside the rules and report.css's 2px x 8px padding, as the HTML draws it */
+        const inset = look.rule;
+        image(env, {
+            resolvedSrc: c.picture,
+            fit: c.fit,
+            x: c.x + inset + CELL_PADDING,
+            y: c.y + inset + 2,
+            w: Math.max(0, c.w - inset * (c.lastColumn ? 2 : 1) - CELL_PADDING * 2),
+            h: Math.max(0, c.h - inset * (c.bottom ? 2 : 1) - 4)
+        }, 0, 0);
+    }
 }
 
 
@@ -704,13 +807,52 @@ function groupBandRow(env, band, x, y, width) {
  * Lines of text, one under the next at line-height 1.3, each placed by
  * `align` within `width`. The fill style is the caller's.
  */
-function textLines(env, lines, { font, size, left, width, top, align }) {
+function textLines(env, lines, { font, size, left, width, top, align, ends = null }) {
     const { ctx } = env;
 
     setFont(ctx, font);
 
     const lineHeight = size * LINE_HEIGHT_RATIO;
     const baseline = baselineIn(env, font, size, lineHeight);
+
+    /**
+     * Justified: every line but a paragraph's last is spread to the full
+     * width, the room left over shared between the gaps between its words.
+     * Each word is drawn where it falls, so the vector PDF - which records
+     * this drawing - justifies the same way without knowing it.
+     */
+    if (align === 'justify') {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        lines.forEach((text, n) => {
+            if (text === '') return;
+            const y = top + n * lineHeight + baseline;
+            const words = text.trim().split(/\s+/);
+
+            if (ends?.has(n) || words.length < 2) {
+                ctx.fillText(text, left, y);
+                return;
+            }
+
+            const widths = words.map(word => ctx.measureText(word).width);
+            const used = widths.reduce((a, b) => a + b, 0);
+            const gap = (width - used) / (words.length - 1);
+
+            /** a line that would have to squeeze its words together is left as it fell */
+            if (!(gap > 0)) {
+                ctx.fillText(text, left, y);
+                return;
+            }
+
+            let x = left;
+            words.forEach((word, k) => {
+                ctx.fillText(word, x, y);
+                x += widths[k] + gap;
+            });
+        });
+        return;
+    }
 
     const where = align === 'right' || align === 'end'
         ? 'right'
@@ -724,6 +866,28 @@ function textLines(env, lines, { font, size, left, width, top, align }) {
     lines.forEach((text, n) => {
         if (text !== '') ctx.fillText(text, x, top + n * lineHeight + baseline);
     });
+}
+
+
+/**
+ * Which of a justified text's lines end a paragraph, and so are not spread:
+ * the last line of each run of text between hard line breaks. Found by
+ * wrapping each paragraph on its own, which is what wrapLines does inside -
+ * so the counts line up with the lines being drawn. A fitted text was wrapped
+ * by the engine at its own size; only its last line is left alone.
+ * @returns {Set<number>}
+ */
+function paragraphEnds(text, lines, width, style, fitted) {
+    const ends = new Set([lines.length - 1]);
+    if (fitted) return ends;
+
+    let at = -1;
+    for (const paragraph of String(text).split('\n')) {
+        at += Math.max(1, wrapLines(paragraph, width, style).length);
+        ends.add(at);
+    }
+
+    return ends;
 }
 
 

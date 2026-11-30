@@ -500,3 +500,46 @@ describe('renderToCanvas', () => {
         await expect(renderToCanvas(plain([text('t')]))).rejects.toThrow(/needs a canvas/);
     });
 });
+
+
+describe('drawPage - justified text (issue #10)', () => {
+    const justified = (value, w = 120) => {
+        const item = text('t', { w, value });
+        item.style.align = 'justify';
+        return plain([item]);
+    };
+
+    it('spreads each line but the last to the full width, word by word', () => {
+        const value = 'aa bb cc dd ee ff gg hh ii jj kk ll';
+        const report = justified(value);
+        const item = report.pages[0].bands[0].items[0];
+        const lines = wrapLines(value, 120, item.style);
+        expect(lines.length).toBeGreaterThan(1);
+
+        const ctx = recorder();
+        drawPage(ctx, report);
+        const drawn = ops(ctx, 'fillText');
+
+        /** the first line's words, the last ending at the right edge */
+        const firstY = drawn[0].y;
+        const first = drawn.filter(e => e.y === firstY);
+        expect(first.map(e => e.text)).toEqual(lines[0].split(' '));
+        const left = first[0].x;
+        const last = first.at(-1);
+        expect(last.x + ctx.measureText(last.text).width).toBeCloseTo(left + 120, 5);
+
+        /** the paragraph's last line is drawn whole, as it falls */
+        expect(drawn.at(-1).text).toBe(lines.at(-1));
+    });
+
+    it('leaves the last line of every paragraph alone', () => {
+        const ctx = recorder();
+        drawPage(ctx, justified('one two\nthree four five six seven eight nine ten eleven'));
+        expect(texts(ctx)[0]).toBe('one two');
+    });
+
+    it('prints justify as CSS in the HTML', async () => {
+        const { render } = await import('../src/render/render.js');
+        expect(render(justified('a b'))).toContain('text-align:justify');
+    });
+});

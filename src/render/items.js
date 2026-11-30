@@ -473,6 +473,25 @@ function cell(height, align, value, lit = null) {
 }
 
 
+/**
+ * An image column's cell: the row's picture, fitted into the cell's box the
+ * way an image item fits its own. The address is checked as an image item's
+ * is; one that is refused, or missing, leaves the cell empty.
+ * @param {number} height
+ * @param {object} column
+ * @param {*} value the row's value: the picture's URL
+ * @returns {string}
+ */
+function imageCell(height, column, value) {
+    const src = imageSrc(typeof value === 'string' ? value : '');
+    const fit = IMAGE_FITS.includes(column.fit) ? column.fit : 'contain';
+
+    return `<div class="cell cell-image" style="height:${px(height)}px">` +
+        (src ? `<img src="${esc(src)}" alt="" style="object-fit:${fit}" draggable="false">` : '') +
+        '</div>';
+}
+
+
 /** the column header row, shared by both table shapes */
 function columnHeader(i) {
     /** what measure.js budgeted, which is taller than declared if a label wrapped */
@@ -501,6 +520,10 @@ function dataRows(i, rows, heights) {
         ${i.columns.map(c => {
             const lit = cellHighlight(i, c, r);
             const fill = lit?.background ? `background:${css(lit.background)};` : '';
+
+            if (c.type === 'image') {
+                return `<td style="width:${px(c.width)}px;${fill}">${imageCell(height, c, r[c.field])}</td>`;
+            }
 
             return `<td style="width:${px(c.width)}px;${fill}">${cell(height, c.align, formatValue(r[c.field], c.format), lit)}</td>`;
         }).join("")}

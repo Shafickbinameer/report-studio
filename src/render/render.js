@@ -7,6 +7,7 @@
  */
 
 import { items, esc, px } from './items.js';
+import { pageIndexes } from './pages.js';
 
 
 /**
@@ -24,11 +25,30 @@ const padding = (m) => `padding-top:${px(m?.top)}px;padding-left:${px(m?.left)}p
 const order = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFooter'];
 
 
-export function render(json) {
+/**
+ * The whole report's markup: every page, in a stack.
+ *
+ * `pages` picks some of them - indexes into json.pages from 0, or a range of
+ * printed page numbers such as "1-3, 5" - for printing a few pages through the browser. Each page keeps its
+ * own number, because the engine wrote it into the page when it built it.
+ *
+ * It is synchronous and quick, so it takes no onProgress or signal; the
+ * renderers that draw pixels or PDF do.
+ *
+ * @param {object} json a buildPages result
+ * @param {object} [options]
+ * @param {number[]|string} [options.pages] which pages; all of them by default
+ * @returns {string}
+ */
+export function render(json, options = {}) {
     const pageConf = json.page;
+    const pages = options.pages === undefined || options.pages === null
+        ? json.pages
+        : pageIndexes(json, options.pages).map(n => json.pages[n]);
+
     let html = `
         <main id="main-page">
-            ${json.pages.map(p => renderPage(p, pageConf)).join('')}
+            ${pages.map(p => renderPage(p, pageConf)).join('')}
         </main>
     `;
     return html;

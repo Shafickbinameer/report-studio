@@ -4,8 +4,9 @@ import { levelsOf, groupFrame, fragmentBandsOf, startsPage } from './tables.js';
 import { designHeight, total, headerHeightFor, bandsHeight } from './measure.js';
 import { formatValue, percentFormat } from './format.js';
 import { PERCENTAGE, shownValue } from './group.js';
-import { soleKey } from './resolve.js';
+import { soleKey, PAGE_TOTALS } from './resolve.js';
 import { highlightFor } from './highlight.js';
+import { formulaOf } from './formula.js';
 
 
 const REGEX = /\{([^{}]+)\}/g;
@@ -78,9 +79,66 @@ export function paginateInPlace(json) {
         ].includes(b.type)
     );
 
-    paginateJSON.pages = resolve(calPages(flowBands, context));
+    paginateJSON.pages = resolve(calPages(flowBands, context), paginateJSON);
 
     return paginateJSON;
+}
+
+
+/**
+ * Pages whose detail is laid out by someone else - a sheet of labels - with
+ * everything else a page has done here as for any report: the page header and
+ * footer in their zones, the report header on the first page, {page} and
+ * {totalPages}, page totals and showOn.
+ *
+ * `fill` is asked for each page's detail items in turn, given the page's
+ * detail zone, and says null when there is nothing left to place. Items are
+ * in the detail band's own space, as a band's always are.
+ *
+ * @param {object} json a measured layout: its header and footer bands are used
+ * @param {(zone: {top: number, height: number}, pageNO: number) => object[]|null} fill
+ * @returns {object} json, with its pages
+ */
+export function paginateWith(json, fill) {
+    const find = (type) => json.bands.find(b => b.type === type);
+
+    const context = {
+        page: json.page,
+        bands: json.bands,
+        assignedBands: {
+            reportHeader: find('reportHeader'),
+            pageHeader: find('pageHeader'),
+            pageFooter: find('pageFooter'),
+            detail: find('detail')
+        }
+    };
+    context.availableHeight = calAvailableHeight(json.page);
+    context.regionsFor = (pageNO) => pageRegions({
+        bands: context.assignedBands,
+        contentHeight: context.availableHeight,
+        isFirstPage: pageNO === 1,
+        isLastPage: false
+    });
+
+    const detail = context.assignedBands.detail ?? { type: 'detail', items: [] };
+    const pages = [];
+
+    /** a guard: a fill that never says it is done is a bug, not a report of a million pages */
+    for (let pageNO = 1; pageNO <= 100000; pageNO++) {
+        const page = newPage(pageNO, context);
+        const items = fill(page.regions.detail, pageNO);
+
+        if (items === null && pages.length > 0) break;
+
+        page.bands.push({ ...detail, items: items ?? [], measuredHeight: page.regions.detail.height });
+        pages.push(page);
+
+        if (items === null) break;
+    }
+
+    anchorBands(pages);
+    json.pages = resolve(pages, json);
+    return json;
 }
 
 
@@ -337,10 +395,45 @@ function calPages(bands, context) {
          * in declaration order let a header text written after the table get
          * carried to whatever page the table happened to end on.
          */
-        const ordered = [...band.items].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+        const ordered = [
+            ...band.items,
+            ...(band.collapsed ?? []).map(space => ({ collapsed: true, y: space.y, h: space.h }))
+        ].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
 
-        for (const item of ordered) {
+        for (const [index, item] of ordered.entries()) {
             const itemY = item.y ?? 0;
+
+            /**
+             * Where a hidden item would have been (group.js took it out over its
+             * `visibleWhen`). It is booked as an item that grew to nothing, so
+             * what sat under it floats up by its height - the same arithmetic
+             * that moves things down under a table that grew. Anything beside it
+             * that reaches as low still holds the line, as it would anyway.
+             */
+            if (item.collapsed) {
+                grown.push({
+                    designBottom: (itemY - carry) + item.h,
+                    actualBottom: pageY(itemY)
+                });
+                continue;
+            }
+
+            /**
+             * `keepTogether` - a table that fits one page is not split over two -
+             * and `keepWithNext` - a heading does not end a page with what it
+             * heads on the next. Either moves the item to a fresh page when
+             * what has to stay together does not fit what is left of this one
+             * but would fit an empty page. On an emptied page there is nowhere
+             * better to go, and asking again would be a blank page.
+             */
+            const keep = keepHeight(item, ordered, index);
+            if (keep !== null
+                && (calBand.items.length > 0 || pageY(itemY) > 0)
+                && pageY(itemY) + keep > detailZone()
+                && keep <= freshPageHeight) {
+                calBand = breakPage(calBand, band, itemY);
+            }
+
             const localBottom = pageY(itemY) + item.measuredHeight;
 
             if (localBottom > detailZone() && item.type != "table") {
@@ -498,11 +591,46 @@ function calPages(bands, context) {
                             tableY = 0;
                         }
 
+                        /**
+                         * A level that says `keepTogether` keeps each of its groups -
+                         * headers, rows, footers and any groups inside - on one page.
+                         * When the group starting here would not fit what is left of
+                         * this page but would fit an empty one, it starts the next.
+                         * One taller than an empty page splits as any group does:
+                         * keeping it together is not possible, and trying forever is
+                         * a hang.
+                         */
+                        const kept = keptBlock(item, n, freshPageHeight, frameOf);
+                        if (kept !== null) {
+                            const room = detailZone() - tableY - calItemHeight;
+                            const pageHasSomething = calGroups.length > 0
+                                || calBand.items.length > 0 || tableY > 0;
+
+                            if (kept > room && pageHasSomething) {
+                                if (calGroups.length > 0) {
+                                    place(calBand, sliceOf(item, {
+                                        groups: calGroups, y: tableY, measuredHeight: calItemHeight
+                                    }));
+                                }
+
+                                calBand = breakPage(calBand, band, itemY);
+                                calGroups = [];
+                                calItemHeight = 0;
+                                tableY = 0;
+                            }
+                        }
+
                         let currIdx = 0;
                         const rowLen = grp.rows.length;
                         const heights = heightsFor(item, grp.rows, grp.rowHeights);
 
-                        while (currIdx < rowLen) {
+                        /**
+                         * A group with no rows to draw - a summary, which prints its
+                         * footers alone - is still placed once, as its bands.
+                         */
+                        let placedEmpty = false;
+
+                        while (currIdx < rowLen || (rowLen === 0 && !placedEmpty)) {
 
                             /** the table starts at tableY, so only what is below it is usable */
                             const roomHgt = detailZone() - tableY - calItemHeight;
@@ -517,6 +645,28 @@ function calPages(bands, context) {
 
                             const { above } = frameOf(grp, firstOnPage, false);
                             const { below } = frameOf(grp, firstOnPage, true);
+
+                            if (rowLen === 0) {
+                                if (above + below > roomHgt && !isFreshPage) {
+                                    if (calGroups.length > 0) {
+                                        place(calBand, sliceOf(item, {
+                                            groups: calGroups, y: tableY, measuredHeight: calItemHeight
+                                        }));
+                                    }
+
+                                    calBand = breakPage(calBand, band, itemY);
+                                    calGroups = [];
+                                    calItemHeight = 0;
+                                    tableY = 0;
+                                    continue;
+                                }
+
+                                const { frame } = frameOf(grp, firstOnPage, true);
+                                calItemHeight += above + below;
+                                calGroups.push(groupFragment(grp, frame, [], [], true));
+                                placedEmpty = true;
+                                continue;
+                            }
 
                             /**
                              * Rows this page can take. fitRows reserves the group
@@ -769,6 +919,104 @@ function anchorBands(pages) {
 }
 
 /**
+ * How tall the block a `keepTogether` level wants kept on one page is, for
+ * the group starting at leaf `n` - or null when no level asks for it here.
+ *
+ * Every level that opens a group at this leaf and says keepTogether is asked,
+ * outermost first: the region whole if a page can hold it, else the city. A
+ * level whose group is taller than an empty page cannot be kept together and
+ * is passed over for the one inside it.
+ *
+ * @param {object} item the table
+ * @param {number} n the leaf about to be placed
+ * @param {number} fresh the detail zone of an empty page
+ * @param {Function} frameOf the bands and labels around one fragment
+ * @returns {number|null}
+ */
+function keptBlock(item, n, fresh, frameOf) {
+    const levels = levelsOf(item);
+    if (!levels.some(level => level?.keepTogether === true)) return null;
+
+    const groups = item.groups;
+    const leaf = groups[n];
+    const opens = leaf?.opens ?? 0;
+
+    for (let level = opens; level < levels.length; level++) {
+        if (levels[level]?.keepTogether !== true) continue;
+
+        /** the last leaf of this level's group: the first, from here, that closes it */
+        let last = n;
+        while (last < groups.length - 1 && (groups[last].closes ?? 0) > level) last++;
+
+        let height = 0;
+        for (let k = n; k <= last; k++) {
+            const { above, below } = frameOf(groups[k], k === n, true);
+            height += above + below + total(heightsFor(item, groups[k].rows, groups[k].rowHeights));
+        }
+
+        if (height <= fresh) return height;
+    }
+
+    return null;
+}
+
+
+/**
+ * How much of the page an item asks to have below its top before it is
+ * placed, or null when it asks nothing:
+ *
+ *   keepTogether   the item whole - a table's every row
+ *   keepWithNext   the item whole, the gap under it, and the start of the
+ *                  next item down: a table's labels and first row, anything
+ *                  else whole
+ *
+ * @param {object} item
+ * @param {object[]} ordered the band's items, top to bottom
+ * @param {number} index the item's place among them
+ * @returns {number|null}
+ */
+function keepHeight(item, ordered, index) {
+    let need = null;
+
+    if (item.keepTogether === true) need = item.measuredHeight ?? 0;
+
+    if (item.keepWithNext === true) {
+        const next = ordered.slice(index + 1).find(other => !other.collapsed);
+
+        if (next) {
+            const gap = Math.max(0, (next.y ?? 0) - ((item.y ?? 0) + designHeight(item)));
+            need = Math.max(need ?? 0, (item.measuredHeight ?? 0) + gap + startHeight(next));
+        }
+    }
+
+    return need;
+}
+
+
+/**
+ * The least of an item that has to share a page with whatever is kept with
+ * it: a table's labels, its first group's headers and its first row; anything
+ * else whole.
+ * @param {object} item
+ * @returns {number}
+ */
+function startHeight(item) {
+    if (item.type !== 'table') return item.measuredHeight ?? 0;
+
+    const header = item.headerMeasured ?? headerHeightFor(item);
+
+    if (item.groups?.length) {
+        const first = item.groups[0];
+        const frame = groupFrame(item, first, true, false);
+        const row = heightsFor(item, first.rows, first.rowHeights)[0] ?? 0;
+        return (frame.columnHeader ? header : 0) + bandsHeight(frame.headers) + row;
+    }
+
+    return header + (heightsFor(item, item.row, item.rowHeights)[0] ?? 0);
+}
+
+
+/**
  * Whether any group of a table has to start a page of its own.
  * @param {object} item a table
  * @returns {boolean}
@@ -814,8 +1062,9 @@ function wholeGroupFragments(item) {
 function groupFragment(grp, frame, rows, rowHeights, ends) {
     const innermost = (grp.levels?.length ?? 1) - 1;
 
+    /** a summary's groups have no rows on the page, and keep their first for this */
     const resolved = ({ level, band }) => resolveGroupBand(
-        band, grp.levels?.[level] ?? grp, rows[0], level);
+        band, grp.levels?.[level] ?? grp, rows[0] ?? grp.firstRow, level);
 
     const headerBands = frame.headers.map(resolved);
     const footerBands = frame.footers.map(resolved);
@@ -853,6 +1102,11 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
     const resolved = structuredClone(bandTemplate);
     resolved.level = level;
 
+    /** what this group's `visibleWhen`s turned down, as group.js found */
+    if (grp.hidden?.length) {
+        resolved.items = resolved.items.filter(item => !grp.hidden.includes(item.id));
+    }
+
     for (const item of resolved.items) {
         if (item.type !== "text") continue;
         /**
@@ -872,6 +1126,7 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
 
             if (found.value === undefined) return found.text;
             if (found.value == null) return '';
+            if (found.formula && typeof found.value === 'boolean') return found.value ? 'Yes' : 'No';
             if (found.share) return formatValue(found.value, percentFormat(item.format));
             return formatValue(found.value, found.count ? null : item.format);
         });
@@ -898,7 +1153,15 @@ function resolveGroupBand(bandTemplate, grp, sampleRow, level = 0) {
  *   left standing, else the `value` it stands for - formatted by the caller
  */
 function groupPlaceholder(match, key, grp, sampleRow) {
-    if (PAGE_KEYS.includes(key)) return { text: match };
+    if (PAGE_KEYS.includes(key) || PAGE_TOTALS.test(key)) return { text: match };
+
+    /** a formula, worked out for this group by group.js */
+    if (formulaOf(key) !== null) {
+        return { value: grp.formulas?.[key] ?? null, formula: true };
+    }
+
+    /** {row.region}: the group's row, said in so many words */
+    if (key.startsWith('row.')) return { value: sampleRow?.[key.slice(4)] ?? null };
 
     const expr = key.match(/^(\w+)\((.*?)\)$/);
 
@@ -972,13 +1235,162 @@ function calAvailableHeight(page) {
  * @param {object[]} pages
  * @returns {object[]} the same pages
  */
-function resolve(pages) {
+function resolve(pages, layout) {
+    const totals = pageTotals(pages, layout);
+
     for (const page of pages) {
+        const where = { pageNO: page.pageNO, totalPages: pages.length, totals };
+
         for (const band of page.bands) {
-            resolvePageKeys(band, page.pageNO, pages.length);
+            showOnPage(band, where);
+            resolvePageKeys(band, page.pageNO, pages.length, where);
         }
     }
     return pages;
+}
+
+
+/**
+ * Takes out of one page's band whatever its `showOn` keeps off this page - a
+ * "Continued…" that only belongs on pages with more to come, a "Brought
+ * forward" line that page 1 has nothing to bring.
+ * @param {object} band
+ * @param {{pageNO: number, totalPages: number}} where
+ */
+function showOnPage(band, { pageNO, totalPages }) {
+    if (!Array.isArray(band?.items) || !band.items.some(item => item.showOn)) return;
+
+    const first = pageNO === 1;
+    const last = pageNO === totalPages;
+
+    band.items = band.items.filter(item => {
+        switch (item.showOn) {
+            case 'first': return first;
+            case 'last': return last;
+            case 'notFirst': return !first;
+            case 'notLast': return !last;
+            default: return true;
+        }
+    });
+}
+
+
+/**
+ * The totals a page can print of its own rows, for every field a page total
+ * names: what this page's rows add up to, and what every page up to and
+ * including it does.
+ *
+ *   {pageTotal(amount)}       this page's rows
+ *   {runningTotal(amount)}    every page so far, this one included
+ *   {carriedForward(amount)}  the same, printed at the foot of a page with
+ *                             more to come - blank on the last page
+ *   {broughtForward(amount)}  every page before this one, printed at the top
+ *                             of the next - blank on the first page
+ *
+ * `sales.amount` totals only the tables that read `sales`; a bare field, every
+ * table on the page that has it. Only what a page total names is added up.
+ *
+ * @param {object[]} pages
+ * @param {object} layout the paginated layout, for its own dataset
+ * @returns {Map<string, {page: number[], running: number[]}>}
+ */
+function pageTotals(pages, layout) {
+    const fields = new Set();
+
+    const collect = (band) => {
+        for (const item of band?.items ?? []) {
+            if (item.type === 'text') {
+                for (const [, raw] of String(item.text ?? item.value ?? '').matchAll(REGEX)) {
+                    const match = raw.trim().match(PAGE_TOTAL);
+                    if (match) fields.add(match[2].trim());
+                }
+            }
+            if (item.type === 'table' && item.groups) {
+                for (const fragment of item.groups) {
+                    const { headers, footers } = fragmentBandsOf(fragment);
+                    [...headers, ...footers].forEach(collect);
+                }
+            }
+        }
+    };
+
+    for (const page of pages) page.bands.forEach(collect);
+
+    const totals = new Map();
+    if (fields.size === 0) return totals;
+
+    for (const field of fields) {
+        const dot = field.indexOf('.');
+        const dataset = dot > 0 ? field.slice(0, dot) : null;
+        const name = dot > 0 ? field.slice(dot + 1) : field;
+
+        const page = pages.map(p => sumOnPage(p, name, dataset, layout));
+        let run = 0;
+        const running = page.map(sum => (run = roundTotal(run + sum)));
+
+        totals.set(field, { page, running });
+    }
+
+    return totals;
+}
+
+
+/** {pageTotal(amount)} and its kin: the function, and the field */
+const PAGE_TOTAL = /^(pageTotal|carriedForward|broughtForward|runningTotal)\((.*)\)$/;
+
+
+/** one page's rows of `field`, added up - over the tables that read `dataset`, if it is named */
+function sumOnPage(page, field, dataset, layout) {
+    let sum = 0;
+
+    for (const band of page.bands) {
+        for (const item of band.items ?? []) {
+            if (item.type !== 'table') continue;
+
+            if (dataset !== null && (item.dataset ?? layout?.dataset) !== dataset) continue;
+
+            const rows = item.groups ? item.groups.flatMap(g => g.rows ?? []) : (item.row ?? []);
+            for (const row of rows) {
+                const value = row?.[field];
+                const number = typeof value === 'number' ? value
+                    : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+                if (Number.isFinite(number)) sum += number;
+            }
+        }
+    }
+
+    return roundTotal(sum);
+}
+
+
+function roundTotal(n) {
+    return Number(n.toPrecision(12));
+}
+
+
+/**
+ * A page total's value on one page, or undefined for a placeholder that is not
+ * one; null where it prints blank.
+ * @param {string} key
+ * @param {{pageNO: number, totalPages: number, totals: Map}} where
+ * @returns {number|null|undefined}
+ */
+function pageTotalValue(key, { pageNO, totalPages, totals }) {
+    const match = key.match(PAGE_TOTAL);
+    if (!match) return undefined;
+
+    const known = totals?.get(match[2].trim());
+    if (!known) return null;
+
+    const n = pageNO - 1;
+
+    switch (match[1]) {
+        case 'pageTotal': return known.page[n];
+        case 'runningTotal': return known.running[n];
+        case 'carriedForward': return pageNO === totalPages ? null : known.running[n];
+        case 'broughtForward': return n === 0 ? null : known.running[n - 1];
+        default: return null;
+    }
 }
 
 
@@ -989,11 +1401,13 @@ function resolve(pages) {
  * @param {number} pageNO
  * @param {number} totalPages
  */
-function resolvePageKeys(band, pageNO, totalPages) {
+function resolvePageKeys(band, pageNO, totalPages, where) {
     for (const item of (band?.items ?? [])) {
         if (item.type === "text") {
             const source = item.text ?? item.value ?? '';
             if (!source.includes('{')) continue;
+
+            const sole = soleKey(item.value);
 
             item.text = source.replace(REGEX, (match, key) => {
                 switch (key.trim()) {
@@ -1001,8 +1415,14 @@ function resolvePageKeys(band, pageNO, totalPages) {
                         return pageNO;
                     case "totalPages":
                         return totalPages;
-                    default:
-                        return match;
+                    default: {
+                        const total = where ? pageTotalValue(key.trim(), where) : undefined;
+                        if (total === undefined) return match;
+
+                        /** a page total on its own is a number to a spreadsheet, as a grand total is */
+                        if (sole === key.trim()) item.raw = total;
+                        return total === null ? '' : formatValue(total, item.format);
+                    }
                 }
             });
             continue;
@@ -1012,7 +1432,8 @@ function resolvePageKeys(band, pageNO, totalPages) {
             for (const fragment of item.groups) {
                 const { headers, footers } = fragmentBandsOf(fragment);
                 for (const groupBand of [...headers, ...footers]) {
-                    resolvePageKeys(groupBand, pageNO, totalPages);
+                    showOnPage(groupBand, where ?? { pageNO, totalPages });
+                    resolvePageKeys(groupBand, pageNO, totalPages, where);
                 }
             }
         }

@@ -9,10 +9,11 @@
 
 import { tablesOf, hasOwnGrouping, levelsOf, MAX_GROUP_LEVELS, GROUP_SORTS } from './tables.js';
 import {
-    FORMAT_TYPES, GROUPINGS, NEGATIVES, ZEROS, SYMBOL_POSITIONS, MAX_DECIMALS
+    FORMAT_TYPES, GROUPINGS, NEGATIVES, ZEROS, SYMBOL_POSITIONS, MAX_DECIMALS, LETTER_CASES
 } from './format.js';
 import { HIGHLIGHT_OPS, HIGHLIGHT_STYLE_KEYS } from './highlight.js';
 import { parseExpression } from './calculate.js';
+import { formulaErrors } from './formula.js';
 import { designHeight } from './measure.js';
 import { TEXT_OVERFLOWS } from './text-metrics.js';
 
@@ -29,6 +30,15 @@ const BAND_TYPES = [
 
 const ITEM_TYPES = ['text', 'table', 'line', 'box', 'image'];
 
+/** what a column shows: its field as text, or the picture its field is the address of */
+const COLUMN_TYPES = ['text', 'image'];
+
+/** how an image column's picture sits in its cell, as an image item's does */
+const IMAGE_FIT_NAMES = ['contain', 'cover', 'fill'];
+
+/** which pages an item with `showOn` is drawn on - paginate.js's showOnPage */
+const SHOW_ON = ['all', 'first', 'last', 'notFirst', 'notLast'];
+
 /** spec 3.3: a line runs along one axis; which one is the item's to say */
 const LINE_ORIENTATIONS = ['horizontal', 'vertical'];
 
@@ -44,11 +54,126 @@ export const IMAGE_FITS = ['contain', 'cover', 'fill'];
 
 /** Thrown for a layout the engine cannot work with. */
 export class ReportError extends Error {
-    constructor(message, issues = []) {
+    constructor(message, issues = [], explained = null) {
+        /** the message keeps the issues' own wording, which a host may match on */
         super(issues.length ? `${message}\n  - ${issues.join('\n  - ')}` : message);
         this.name = 'ReportError';
         this.issues = issues;
+        /** the same issues, each naming the band and item it is about - see explainIssues */
+        this.explained = explained ?? issues;
     }
+}
+
+
+/** how a band is named to a person */
+const BAND_NAMES = {
+    reportHeader: 'Report header', pageHeader: 'Page header', groupHeader: 'Group header',
+    detail: 'Detail', groupFooter: 'Group footer', pageFooter: 'Page footer', reportFooter: 'Report footer'
+};
+
+
+/**
+ * validateLayout's issues, said so a person can find what each is about:
+ *
+ *   bands[1].items[2].style.borderWidth must be a number of pixels greater than zero
+ *
+ * becomes
+ *
+ *   Detail band › box "frame": style.borderWidth must be a number of pixels
+ *   greater than zero - it is 0
+ *
+ * The band by its name, the item by its type and id, a column by its label, a
+ * group level by what it groups by - and the value that was refused, when the
+ * message did not already say it. validateLayout's own wording is left as it
+ * is, since a host may match on it; this is what the designer shows and what
+ * a ReportError says.
+ *
+ * @param {object} layout the layout the issues are about
+ * @param {string[]} issues validateLayout's
+ * @returns {string[]}
+ */
+export function explainIssues(layout, issues) {
+    return (issues ?? []).map(issue => explainIssue(layout, String(issue)));
+}
+
+
+function explainIssue(layout, issue) {
+    const names = [];
+    let node = layout;
+    let text = issue;
+
+    /** a table's grouping is reported by the table's id: start from that table */
+    const byTable = issue.match(/^table "([^"]*)"\.(.*)$/s);
+    if (byTable) {
+        const bands = Array.isArray(layout?.bands) ? layout.bands : [];
+        const band = bands.find(b => (b?.items ?? []).some(i => i?.type === 'table' && i.id === byTable[1]));
+        if (band) names.push(`${BAND_NAMES[band.type] ?? `"${band.type}"`} band`);
+        names.push(`table "${byTable[1]}"`);
+        node = band?.items.find(i => i?.type === 'table' && i.id === byTable[1]);
+        text = byTable[2];
+    }
+
+    const match = text.match(/^((?:layout\.)?[A-Za-z_$][\w$]*(?:\[\d+\]|\.[A-Za-z_$][\w$]*)*)(.*)$/s);
+    if (!match) return issue;
+
+    const [, path, rest] = match;
+    const steps = path.replace(/^layout\./, '').split(/\.|(?=\[)/).filter(Boolean);
+
+    /** the page's own settings are the page setup's */
+    if (!byTable && steps[0] === 'page') names.push('Page setup');
+
+    let owner = !byTable && steps[0] === 'page' ? 1 : 0;
+
+    for (let n = 0; n < steps.length; n++) {
+        const step = steps[n];
+        const index = step.startsWith('[') ? Number(step.slice(1, -1)) : null;
+        const parent = steps[n - 1];
+        node = node == null ? undefined : (index !== null ? node[index] : node[step]);
+
+        /** a group level's header or footer, named for what it is */
+        if (index === null && (step === 'header' || step === 'footer')
+            && /^\[\d+\]$/.test(parent ?? '') && steps[n - 2] === 'grouping') {
+            names.push(`group ${step}`);
+            owner = n + 1;
+            continue;
+        }
+
+        if (index === null || node == null || typeof node !== 'object') continue;
+
+        if (parent === 'bands') {
+            names.push(`${BAND_NAMES[node.type] ?? `"${node.type}"`} band`);
+            owner = n + 1;
+        } else if (parent === 'items') {
+            names.push(`${node.type ?? 'item'} "${node.id ?? `#${index + 1}`}"`);
+            owner = n + 1;
+        } else if (parent === 'columns') {
+            names.push(`column "${node.label || node.field || index + 1}"`);
+            owner = n + 1;
+        } else if (parent === 'grouping') {
+            names.push(`group level ${index + 1}${node.by ? ` (by ${node.by})` : ''}`);
+            owner = n + 1;
+        } else if (parent === 'params') {
+            names.push(`parameter "${node.name ?? index + 1}"`);
+            owner = n + 1;
+        }
+    }
+
+    const tail = steps.slice(owner);
+
+    if (names.length === 0) return issue;
+
+    const property = tail.join('.').replace(/\.\[/g, '[');
+    const said = /\bit is\b/.test(rest) || node === undefined || typeof node === 'object'
+        || rest.includes(`"${node}"`);
+    const value = said ? '' : ` - it is ${shortJSON(node)}`;
+
+    return `${names.join(' › ')}: ${property ? property : 'it'}${rest}${value}`;
+}
+
+
+function shortJSON(value) {
+    const text = JSON.stringify(value) ?? String(value);
+    return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
 
@@ -81,6 +206,8 @@ export function validateLayout(json) {
     }
 
     validateFormat(json.format, 'layout.format', issues, false);
+    validateParams(json.params, issues);
+    validateMode(json, issues);
 
     const seenTypes = new Set();
 
@@ -270,8 +397,10 @@ function validateGrouping(table, issues) {
                 `to keep the groups in the order they are first seen`);
         }
 
-        if (level.newPage != null && typeof level.newPage !== 'boolean') {
-            issues.push(`${at}.newPage must be true or false`);
+        for (const key of ['newPage', 'keepTogether']) {
+            if (level[key] != null && typeof level[key] !== 'boolean') {
+                issues.push(`${at}.${key} must be true or false`);
+            }
         }
 
         validateGroupBand(level.header, `${at}.header`, issues);
@@ -413,9 +542,24 @@ function validateItem(item, where, issues) {
         issues.push(`${where}.layer must be a number`);
     }
 
+    validateCondition(item.visibleWhen, `${where}.visibleWhen`, issues);
+
+    if (item.showOn != null && !SHOW_ON.includes(item.showOn)) {
+        issues.push(`${where}.showOn "${item.showOn}" is not one of: ${SHOW_ON.join(', ')}`);
+    }
+
+    for (const key of ['keepWithNext', 'keepTogether']) {
+        if (item[key] != null && typeof item[key] !== 'boolean') {
+            issues.push(`${where}.${key} must be true or false`);
+        }
+    }
+
     if (item.type === 'text') {
         if (typeof item.value !== 'string') {
             issues.push(`${where}.value must be a string`);
+        }
+        for (const { expression, error } of formulaErrors(item.value)) {
+            issues.push(`${where}.value: the formula {= ${expression}} ${error}`);
         }
         validateFormat(item.format, `${where}.format`, issues, true);
         validateHighlight(item.highlight, `${where}.highlight`, issues, false);
@@ -458,6 +602,10 @@ function validateItem(item, where, issues) {
         issues.push(`${where}.style.borderWidth must be a positive number of pixels`);
     }
 
+    if (item.summary != null && typeof item.summary !== 'boolean') {
+        issues.push(`${where}.summary must be true or false`);
+    }
+
     if (!Array.isArray(item.columns) || item.columns.length === 0) {
         issues.push(`${where}.columns must be a non-empty array`);
         return;
@@ -475,10 +623,146 @@ function validateItem(item, where, issues) {
                 : { error: 'must be text' };
             if (parsed.error) issues.push(`${where}.columns[${k}].expression ${parsed.error}`);
         }
+        validateCondition(col?.visibleWhen, `${where}.columns[${k}].visibleWhen`, issues);
+
+        if (col?.type != null && !COLUMN_TYPES.includes(col.type)) {
+            issues.push(`${where}.columns[${k}].type "${col.type}" is not one of: ${COLUMN_TYPES.join(', ')}`);
+        }
+        if (col?.fit != null && !IMAGE_FIT_NAMES.includes(col.fit)) {
+            issues.push(`${where}.columns[${k}].fit "${col.fit}" is not one of: ${IMAGE_FIT_NAMES.join(', ')}`);
+        }
         validateHighlight(col?.highlight, `${where}.columns[${k}].highlight`, issues, false);
     });
 
     validateHighlight(item.rowHighlight, `${where}.rowHighlight`, issues, true);
+}
+
+
+/** what a layout prints: a report, a sheet of labels, or a letter per record */
+export const LAYOUT_MODES = ['report', 'labels', 'letter'];
+
+
+/**
+ * `mode`, and the label sheet a labels layout is printed on.
+ *
+ *   labels: { width, height, across?, down?, gapX?, gapY? }
+ *
+ * The label's size is required - it is what the detail band is drawn at -
+ * and how many fit across and down is worked out from the page when it is not
+ * given. Every figure is in pixels, as the rest of the layout is.
+ * @param {object} json
+ * @param {string[]} issues
+ */
+function validateMode(json, issues) {
+    if (json.mode == null) return;
+
+    if (!LAYOUT_MODES.includes(json.mode)) {
+        issues.push(`layout.mode "${json.mode}" is not one of: ${LAYOUT_MODES.join(', ')}`);
+        return;
+    }
+
+    if (json.mode !== 'report' && (typeof json.dataset !== 'string' || json.dataset === '')) {
+        issues.push(`layout.dataset must name the records a ${json.mode} layout prints one of per ` +
+            `${json.mode === 'labels' ? 'label' : 'letter'}`);
+    }
+
+    if (json.mode !== 'labels') return;
+
+    const labels = json.labels;
+    if (labels == null || typeof labels !== 'object') {
+        issues.push('layout.labels must say the label size, such as { "width": 240, "height": 120 }');
+        return;
+    }
+
+    for (const key of ['width', 'height']) {
+        if (!(typeof labels[key] === 'number' && labels[key] > 0)) {
+            issues.push(`layout.labels.${key} must be a number of pixels greater than zero` +
+                ` - it is ${JSON.stringify(labels[key])}`);
+        }
+    }
+
+    for (const key of ['across', 'down']) {
+        if (labels[key] != null && !(Number.isInteger(labels[key]) && labels[key] >= 1)) {
+            issues.push(`layout.labels.${key} must be a whole number of 1 or more - it is ${JSON.stringify(labels[key])}`);
+        }
+    }
+
+    for (const key of ['gapX', 'gapY']) {
+        if (labels[key] != null && !(typeof labels[key] === 'number' && labels[key] >= 0)) {
+            issues.push(`layout.labels.${key} must be a number of pixels of zero or more - it is ${JSON.stringify(labels[key])}`);
+        }
+    }
+}
+
+
+/** the kinds of value a parameter holds, which the designer asks for differently */
+export const PARAM_TYPES = ['text', 'number', 'date'];
+
+/** a parameter's name: what follows `param.` in a placeholder */
+const PARAM_NAME = /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u;
+
+
+/**
+ * The report's parameters: values chosen when it is printed, read as
+ * `{param.name}`. Each has a name, and may have a label, a type and a default.
+ * @param {*} params
+ * @param {string[]} issues
+ */
+function validateParams(params, issues) {
+    if (params == null) return;
+
+    if (!Array.isArray(params)) {
+        issues.push('layout.params must be a list of parameters, such as [{ "name": "meetingDate" }]');
+        return;
+    }
+
+    const seen = new Set();
+
+    params.forEach((param, k) => {
+        const where = `layout.params[${k}]`;
+
+        if (param == null || typeof param !== 'object') {
+            issues.push(`${where} must be an object with a name`);
+            return;
+        }
+
+        if (typeof param.name !== 'string' || !PARAM_NAME.test(param.name)) {
+            issues.push(`${where}.name must be a name of letters, digits and _, not starting with a digit` +
+                ` - it is ${JSON.stringify(param.name)}`);
+        } else if (seen.has(param.name)) {
+            issues.push(`${where}.name "${param.name}" is used by an earlier parameter`);
+        } else {
+            seen.add(param.name);
+        }
+
+        if (param.type != null && !PARAM_TYPES.includes(param.type)) {
+            issues.push(`${where}.type "${param.type}" is not one of: ${PARAM_TYPES.join(', ')}`);
+        }
+
+        if (param.label != null && typeof param.label !== 'string') {
+            issues.push(`${where}.label must be text`);
+        }
+    });
+}
+
+
+/**
+ * A `visibleWhen`: an expression in calculate.js's language, read here so a
+ * typo is reported rather than quietly showing the item every time.
+ * @param {*} condition
+ * @param {string} where
+ * @param {string[]} issues
+ */
+function validateCondition(condition, where, issues) {
+    if (condition == null || condition === '') return;
+
+    if (typeof condition !== 'string') {
+        issues.push(`${where} must be text, such as "header.withAddress" or "total > 0"`);
+        return;
+    }
+
+    const { error } = parseExpression(condition);
+    if (error) issues.push(`${where} ${error}`);
 }
 
 
@@ -576,7 +860,9 @@ function validateFormat(format, where, issues, typed) {
         issues.push(`${where}.decimals must be a whole number from 0 to ${MAX_DECIMALS}`);
     }
 
-    for (const key of ['symbol', 'pattern']) {
+    oneOf('letterCase', LETTER_CASES);
+
+    for (const key of ['symbol', 'pattern', 'unit', 'subunit', 'suffix']) {
         if (format[key] != null && typeof format[key] !== 'string') {
             issues.push(`${where}.${key} must be text`);
         }
@@ -607,13 +893,20 @@ function validateBox(item, where, issues) {
     for (const key of ['borderWidth', 'radius']) {
         const value = style[key];
 
-        /** a radius of nothing is a square corner, so zero is allowed there */
-        const floor = key === 'radius' ? 0 : 1;
+        /**
+         * A radius of nothing is a square corner, so zero is allowed there. A
+         * border only has to be more than nothing: 0.5 is the hairline a
+         * printed form is ruled with, and a table already took it.
+         */
+        const zeroAllowed = key === 'radius';
+        const ok = typeof value === 'number' && Number.isFinite(value)
+            && (zeroAllowed ? value >= 0 : value > 0);
 
-        if (value != null && !(typeof value === 'number' && value >= floor)) {
+        if (value != null && !ok) {
             issues.push(
                 `${where}.style.${key} must be a number of pixels` +
-                (floor ? ' greater than zero' : ' of zero or more'));
+                (zeroAllowed ? ' of zero or more' : ' greater than zero, such as 0.5 or 1') +
+                ` - it is ${JSON.stringify(value)}`);
         }
     }
 }
@@ -691,7 +984,7 @@ function validateLine(item, where, issues) {
 export function assertLayout(json, stage) {
     const issues = validateLayout(json);
     if (issues.length) {
-        throw new ReportError(`${stage}: the layout file is not usable`, issues);
+        throw new ReportError(`${stage}: the layout file is not usable`, issues, explainIssues(json, issues));
     }
 }
 

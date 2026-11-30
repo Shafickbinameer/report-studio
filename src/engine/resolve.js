@@ -23,6 +23,9 @@ const AGGREGATE = /^\w+\(.*\)$/;
 /** placeholders paginate.js owns */
 const PAGE_KEYS = ['page', 'totalPages'];
 
+/** per-page totals, which only paginate.js can add up: {pageTotal(amount)} and its kin */
+export const PAGE_TOTALS = /^(pageTotal|carriedForward|broughtForward|runningTotal)\(.*\)$/;
+
 /** bands whose placeholders are scoped to a group, not to the root data */
 const GROUP_BANDS = ['groupHeader', 'groupFooter'];
 
@@ -47,7 +50,8 @@ export const PLACEHOLDER = REGEX;
  * @returns {boolean}
  */
 export function isEngineKey(key) {
-    return AGGREGATE.test(key) || PAGE_KEYS.includes(key) || key === 'today';
+    return AGGREGATE.test(key) || PAGE_KEYS.includes(key) || key === 'today'
+        || key.startsWith('=');
 }
 
 
@@ -262,7 +266,10 @@ function validatePlaceHolder(match, key, rptData, item, deferUnknown, defaults) 
      */
     if (AGGREGATE.test(key)) return match;
 
-    if (PAGE_KEYS.includes(key)) return match;
+    if (PAGE_KEYS.includes(key) || PAGE_TOTALS.test(key)) return match;
+
+    /** a formula is group.js's, or paginate.js's in a group band - see formula.js */
+    if (key.startsWith('=')) return match;
 
     /**
      * Today as the item's own date format, or the report's date pattern - in

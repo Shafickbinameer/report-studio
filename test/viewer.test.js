@@ -584,6 +584,10 @@ describe('viewer - export menu', () => {
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
 
+        /** a report of several pages asks which first; Enter takes them all */
+        expect(viewer.printDialogOpen).toBe(true);
+        press('Enter');
+
         await vi.waitFor(() => expect(window.print).toHaveBeenCalledOnce());
         expect(marksAtPrint).toBe(0);
     });
@@ -761,6 +765,7 @@ describe('viewer - export menu', () => {
         });
 
         el('print').click();
+        el('print-confirm').click();
 
         await vi.waitFor(() => expect(window.print).toHaveBeenCalledOnce());
 
@@ -821,6 +826,7 @@ describe('viewer - printing the PDF', () => {
         mountReport({ items: rows(120), customer: { name: 'Anand' } });
 
         el('print').click();
+        el('print-confirm').click();
         expect(el('print').getAttribute('aria-busy')).toBe('true');
 
         const { frame, print } = await loadedFrame();
@@ -1053,6 +1059,349 @@ describe('viewer - drawing the page on screen only', () => {
         const marks = [...document.querySelectorAll('mark.hit')];
         expect(marks.length).toBeGreaterThan(0);
         expect(marks.every(m => m.closest('.page') === pagesInDocument()[0])).toBe(true);
+    });
+});
+
+/**
+ * Print, and Export's PDF, ask which pages first - all, the one on screen, or
+ * a range - and then show the PDF being written with a Cancel that stops it.
+ */
+describe('viewer - choosing the pages to print', () => {
+    const CHROME = { brands: [{ brand: 'Chromium', version: '130' }], mobile: false };
+
+    let clicked;
+    let blobs;
+
+    const press = (key, extra = {}) => {
+        const target = document.activeElement ?? document.body;
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra });
+        target.dispatchEvent(event);
+        return event;
+    };
+
+    /** typed into the range field as a person would, a keystroke's input event at a time */
+    const type = (value) => {
+        const field = el('print-range');
+        field.focus();
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const ascii = (bytes) => Array.from(bytes, b => String.fromCharCode(b)).join('');
+    const pdfPageCount = async (blob) =>
+        (ascii(new Uint8Array(await blob.arrayBuffer())).match(/\/Type \/Page\b(?!s)/g) ?? []).length;
+
+    const pagesInDocument = () => [...document.querySelectorAll('#main-page > .page')];
+
+    beforeEach(() => {
+        clicked = [];
+        blobs = [];
+        window.print = vi.fn();
+        URL.createObjectURL = vi.fn((blob) => { blobs.push(blob); return `blob:fake-${blobs.length}`; });
+        URL.revokeObjectURL = vi.fn();
+
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+            clicked.push({ href: this.href, download: this.download });
+        });
+    });
+
+    afterEach(() => {
+        delete window.navigator.userAgentData;
+        delete window.navigator.pdfViewerEnabled;
+    });
+
+    it('asks which pages when Print is pressed on a report of several', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        el('print').click();
+
+        expect(viewer.printDialogOpen).toBe(true);
+        expect(el('print-dialog').hidden).toBe(false);
+        expect(el('print-title').textContent).toBe('Print');
+        expect(el('print-confirm').textContent).toBe('Print');
+        expect(el('print-all').checked).toBe(true);
+        expect(el('print-all-note').textContent).toBe(`${viewer.pageCount} pages`);
+        expect(document.activeElement).toBe(el('print-all'));
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
+    it('prints a report of one page straight away, there being nothing to choose', async () => {
+        const { viewer } = mountReport({ items: rows(3), customer: { name: 'Anand' } });
+        expect(viewer.pageCount).toBe(1);
+
+        el('print').click();
+
+        expect(viewer.printDialogOpen).toBe(false);
+        await vi.waitFor(() => expect(window.print).toHaveBeenCalledOnce());
+    });
+
+    it('names the page on screen as the current page', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        viewer.show(2);
+        viewer.openPrintDialog();
+
+        expect(el('print-current-note').textContent).toBe('page 3');
+    });
+
+    it('reads the range as it is typed, choosing Range, and says what is wrong with it', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+        const total = viewer.pageCount;
+
+        viewer.openPrintDialog();
+        type('1-2');
+
+        expect(el('print-range-choice').checked).toBe(true);
+        expect(el('print-note').textContent).toBe(`Prints 2 of ${total} pages.`);
+        expect(el('print-note').dataset.state).toBe('idle');
+        expect(el('print-confirm').disabled).toBe(false);
+
+        type(`2-${total + 5}`);
+
+        expect(el('print-note').dataset.state).toBe('error');
+        expect(el('print-note').textContent).toContain(`"2-${total + 5}" is past the last page`);
+        expect(el('print-note').textContent).toContain(`1 to ${total}`);
+        expect(el('print-range').getAttribute('aria-invalid')).toBe('true');
+        expect(el('print-confirm').disabled).toBe(true);
+
+        type('abc');
+        expect(el('print-note').textContent).toContain('"abc" is not a page');
+
+        type('');
+        expect(el('print-confirm').disabled).toBe(true);
+        expect(el('print-note').dataset.state).toBe('idle');
+    });
+
+    it('does nothing on Enter while the range is wrong', async () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog();
+        type('0');
+        press('Enter');
+
+        await new Promise(done => setTimeout(done, 20));
+        expect(viewer.printDialogOpen).toBe(true);
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
+    it('closes on Escape, printing nothing, with the focus back on Print', async () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        el('print').focus();
+        el('print').click();
+        press('Escape');
+
+        expect(viewer.printDialogOpen).toBe(false);
+        expect(document.activeElement).toBe(el('print'));
+
+        await new Promise(done => setTimeout(done, 20));
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
+    it('closes on Cancel, on the ×, and on the backdrop', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        for (const role of ['print-cancel', 'print-close', 'print-backdrop']) {
+            viewer.openPrintDialog();
+            el(role).click();
+            expect(viewer.printDialogOpen, role).toBe(false);
+        }
+    });
+
+    it('keeps the arrow keys from paging the report behind it', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+
+        expect(viewer.page).toBe(1);
+    });
+
+    it('prints only the chosen pages, in order, where the page itself prints', async () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+        const total = viewer.pageCount;
+
+        let atPrint;
+        window.print = vi.fn(() => {
+            atPrint = pagesInDocument().filter(p => !p.classList.contains('is-print-skip'));
+        });
+
+        viewer.openPrintDialog();
+        type(`3, 2, ${total}`);
+        press('Enter');
+
+        /** printing the page has nothing to count, so the dialog goes first */
+        expect(viewer.printDialogOpen).toBe(false);
+
+        await vi.waitFor(() => expect(window.print).toHaveBeenCalledOnce());
+        expect(atPrint.map(p => p.id)).toEqual(['page-2', 'page-3', `page-${total}`]);
+
+        /** each keeps the number it was built with */
+        expect(atPrint[2].textContent).toContain(`Page ${total} of ${total}`);
+
+        /** the page on screen was not chosen: kept, first, and not printed */
+        const [first] = pagesInDocument();
+        expect(first.id).toBe('page-1');
+        expect(first.classList.contains('is-print-skip')).toBe(true);
+        expect(visible().map(p => p.id)).toEqual(['page-1']);
+
+        window.dispatchEvent(new Event('afterprint'));
+        expect(pagesInDocument().map(p => p.id)).toEqual(['page-1']);
+        expect(pagesInDocument()[0].classList.contains('is-print-skip')).toBe(false);
+    });
+
+    it('prints the current page alone', async () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        viewer.show(1);
+        const onScreen = pagesInDocument()[0];
+
+        let atPrint;
+        window.print = vi.fn(() => { atPrint = pagesInDocument(); });
+
+        viewer.openPrintDialog();
+        el('print-current').click();
+        el('print-confirm').click();
+
+        await vi.waitFor(() => expect(window.print).toHaveBeenCalledOnce());
+        expect(atPrint).toEqual([onScreen]);
+    });
+
+    it('prints chosen pages from code, and refuses pages the report does not have', async () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        let atPrint;
+        window.print = vi.fn(() => { atPrint = pagesInDocument().filter(p => !p.classList.contains('is-print-skip')); });
+
+        /** an array counts from 0, so [1] is the second page, which the stack calls page-2 */
+        await viewer.print({ pages: [1] });
+        expect(atPrint.map(p => p.id)).toEqual(['page-2']);
+
+        await expect(viewer.print({ pages: '99' })).rejects.toThrow(RangeError);
+        expect(() => viewer.downloadPDF({ pages: [viewer.pageCount] })).toThrow(RangeError);
+        expect(() => viewer.downloadPDF({ pages: [-1] })).toThrow(RangeError);
+    });
+
+    it('downloads a PDF of the chosen pages from Export, showing how far it has got', async () => {
+        const { viewer } = mountReport({ items: rows(200), customer: { name: 'Anand' } });
+        const total = viewer.pageCount;
+        expect(total).toBeGreaterThan(3);
+
+        /** every status the dialog shows, as it shows it */
+        const statuses = [];
+        const watch = new MutationObserver(() => statuses.push(el('print-status').textContent));
+        watch.observe(el('print-status'), { childList: true, characterData: true, subtree: true });
+
+        viewer.openExport();
+        el('export-menu').querySelector('[data-format="pdf"]').click();
+
+        expect(viewer.printDialogOpen).toBe(true);
+        expect(el('print-title').textContent).toBe('Download PDF');
+        expect(el('print-confirm').textContent).toBe('Download');
+
+        type('2-4');
+        expect(el('print-note').textContent).toBe('Downloads spec.pdf, 3 pages.');
+        press('Enter');
+
+        /** the choices give way to the progress, and only Cancel is left */
+        expect(el('print-progress').hidden).toBe(false);
+        expect(el('print-confirm').hidden).toBe(true);
+        expect(el('print-range').disabled).toBe(true);
+        expect(document.activeElement).toBe(el('print-cancel'));
+
+        await vi.waitFor(() => expect(clicked).toHaveLength(1));
+        watch.disconnect();
+
+        expect(clicked[0].download).toBe('spec.pdf');
+        expect(await pdfPageCount(blobs[0])).toBe(3);
+        expect(viewer.printDialogOpen).toBe(false);
+
+        expect(statuses[0]).toBe('Preparing page 1 of 3');
+        expect(statuses).toContain('Preparing page 2 of 3');
+        expect(statuses).toContain('Preparing page 3 of 3');
+        expect(statuses.at(-1)).toBe('Finishing the PDF…');
+    });
+
+    it('stops writing the PDF on Cancel, downloading nothing', async () => {
+        const { viewer } = mountReport({ items: rows(200), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog('pdf');
+        press('Enter');
+        expect(el('print-progress').hidden).toBe(false);
+
+        el('print-cancel').click();
+        expect(viewer.printDialogOpen).toBe(false);
+
+        await vi.waitFor(() => expect(el('export').hasAttribute('aria-busy')).toBe(false));
+        await new Promise(done => setTimeout(done, 20));
+
+        expect(clicked).toHaveLength(0);
+        expect(window.print).not.toHaveBeenCalled();
+        /** a cancel is not an error */
+        expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it('stops on Escape while the PDF is written', async () => {
+        const { viewer } = mountReport({ items: rows(200), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog('pdf');
+        press('Enter');
+        press('Escape');
+
+        expect(viewer.printDialogOpen).toBe(false);
+        await vi.waitFor(() => expect(el('export').hasAttribute('aria-busy')).toBe(false));
+        expect(clicked).toHaveLength(0);
+    });
+
+    it('prints a PDF of the chosen pages in desktop Chrome', async () => {
+        Object.defineProperty(window.navigator, 'userAgentData', { value: CHROME, configurable: true });
+        Object.defineProperty(window.navigator, 'pdfViewerEnabled', { value: true, configurable: true });
+
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        el('print').click();
+        type('1, 3');
+        press('Enter');
+
+        /** writing the PDF is what can be counted, so the dialog stays to count it */
+        expect(viewer.printDialogOpen).toBe(true);
+
+        await vi.waitFor(() => expect(document.querySelectorAll('iframe')).toHaveLength(1));
+        const frame = document.querySelector('iframe');
+        frame.contentWindow.print = vi.fn();
+        frame.contentWindow.focus = vi.fn();
+        frame.dispatchEvent(new Event('load'));
+
+        await vi.waitFor(() => expect(viewer.printDialogOpen).toBe(false));
+        expect(frame.contentWindow.print).toHaveBeenCalledOnce();
+        expect(await pdfPageCount(blobs[0])).toBe(2);
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
+    it('keeps the focus inside while Tab goes round', () => {
+        const { viewer } = mountReport({ items: rows(120), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog();
+        el('print-confirm').focus();
+        press('Tab');
+
+        expect(document.activeElement).toBe(el('print-close'));
+
+        press('Tab', { shiftKey: true });
+        expect(document.activeElement).toBe(el('print-confirm'));
+    });
+
+    it('is taken away with the viewer, stopping its work', async () => {
+        const { viewer } = mountReport({ items: rows(200), customer: { name: 'Anand' } });
+
+        viewer.openPrintDialog('pdf');
+        press('Enter');
+        viewer.destroy();
+        mounted = null;
+
+        await new Promise(done => setTimeout(done, 50));
+        expect(clicked).toHaveLength(0);
+        expect(document.querySelector('[data-role="print-dialog"]')).toBeNull();
     });
 });
 

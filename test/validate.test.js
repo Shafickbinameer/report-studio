@@ -186,3 +186,50 @@ describe('several tables in a report', () => {
         ]));
     });
 });
+
+
+describe('explainIssues names what each issue is about (issue #10)', async () => {
+    const { explainIssues } = await import('../src/engine/validate.js');
+    const { table: tableItem, box: boxItem, text: textItem, layout: makeLayout, band: makeBand } = await import('./helpers/layout.js');
+
+    const broken = () => {
+        const t = tableItem({ id: 'lines' });
+        t.rowHeight = -3;
+        t.columns[1].format = { type: 'money' };
+        t.grouping = [{ by: 'name', footer: { height: 'x', items: [{ ...textItem('sub'), layer: 'top' }] } }];
+        const l = makeLayout({
+            bands: [makeBand('detail', [{ ...boxItem('frame'), style: { borderWidth: 0 } }, t])]
+        });
+        l.page.width = -5;
+        return l;
+    };
+
+    it('names the band, the item, the column and the group level, and the value refused', () => {
+        const l = broken();
+        expect(explainIssues(l, validateLayout(l))).toEqual([
+            'Page setup: width must be a positive number - it is -5',
+            'Detail band › box "frame": style.borderWidth must be a number of pixels greater than zero, such as 0.5 or 1 - it is 0',
+            'Detail band › table "lines": rowHeight must be a positive number - it is -3',
+            'Detail band › table "lines" › column "Qty": format.type "money" is not one of: text, number, currency, percent, date, datetime, words',
+            'Detail band › table "lines" › group level 1 (by name) › group footer: height must be a number of pixels - it is "x"',
+            'Detail band › table "lines" › group level 1 (by name) › group footer › text "sub": layer must be a number - it is "top"'
+        ]);
+    });
+
+    it('leaves what it cannot place as it was', () => {
+        expect(explainIssues({}, ['layout must be an object'])).toEqual(['layout must be an object']);
+    });
+
+    it('is what a ReportError says, beside the issues as validateLayout gives them', async () => {
+        const { buildPages } = await import('../src/engine/index.js');
+        try {
+            buildPages(broken(), { items: [] });
+            throw new Error('should have thrown');
+        } catch (error) {
+            expect(error.name).toBe('ReportError');
+            expect(error.issues[0]).toBe('layout.page.width must be a positive number');
+            expect(error.explained[0]).toBe('Page setup: width must be a positive number - it is -5');
+            expect(error.message).toContain('layout.page.width must be a positive number');
+        }
+    });
+});
