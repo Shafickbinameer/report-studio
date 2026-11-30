@@ -81,6 +81,7 @@ export function group(resolvedJson, data) {
 
         if (grouping) {
             bindGroups(table, rows, grouping, datasetOf(table, json), data);
+            if (table.summary === true) summarise(table);
         } else {
             table.row = rows;
         }
@@ -233,6 +234,31 @@ function bindGroups(table, rows, grouping, dataset, data) {
     });
 
     table.groups = leaves;
+}
+
+
+/**
+ * A grouped table's summary: its group footers and nothing else - one line
+ * per group from the same layout that prints every row.
+ *
+ * The groups keep everything they were given above - totals, formulas, which
+ * items are hidden - and give up their rows, the column labels and the group
+ * headers. Each keeps its first row as `firstRow`, which is what a footer's
+ * `{region}` is read from when there are no rows on the page to read it off.
+ *
+ * @param {object} table a grouped table, its groups bound
+ */
+function summarise(table) {
+    for (const leaf of table.groups ?? []) {
+        leaf.firstRow = leaf.rows[0];
+        leaf.rows = [];
+    }
+
+    table.showHeader = false;
+
+    for (const level of table.grouping ?? []) {
+        if (level) level.header = null;
+    }
 }
 
 

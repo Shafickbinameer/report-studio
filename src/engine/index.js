@@ -10,6 +10,7 @@ import { resolve } from './resolve.js';
 import { group } from './group.js';
 import { measureInPlace } from './measure.js';
 import { paginateInPlace } from './paginate.js';
+import { tablesOf } from './tables.js';
 
 export { resolve } from './resolve.js';
 export { group } from './group.js';
@@ -47,10 +48,53 @@ export { highlightFor, cellHighlight, describeHighlight } from './highlight.js';
  * of them, for a table with calculated columns), so a large report is not
  * paid for twice in memory.
  */
-export function buildPages(layout, data) {
+export function buildPages(layout, data, options = {}) {
+    const payload = withParams(layout, data, options?.params);
+
     /**
      * resolve and group each hand back a layout of their own, so the stages
      * after them can work on it in place rather than copy every row again.
      */
-    return paginateInPlace(measureInPlace(group(resolve(layout, data), data)));
+    const resolved = resolve(layout, payload);
+
+    /** a summary of the same layout: every grouped table prints its group footers only */
+    if (options?.summary === true) {
+        for (const table of tablesOf(resolved)) table.summary = true;
+    }
+
+    return paginateInPlace(measureInPlace(group(resolved, payload)));
+}
+
+
+/**
+ * The data with the report's parameters under `param`: what the layout
+ * declares as `params`, each at its default, then whatever the data already
+ * carries as `param`, then the values passed in at print time - so
+ * `{param.meetingDate}` reads the date the person printing chose, and a
+ * parameter nobody set prints its default.
+ *
+ * A shallow copy, and only when there is something to add: the rows are the
+ * host's own and are never copied.
+ *
+ * @param {object} layout
+ * @param {object} data
+ * @param {object|undefined} params values for this build, by name
+ * @returns {object}
+ */
+export function withParams(layout, data, params) {
+    const declared = Array.isArray(layout?.params) ? layout.params : [];
+    const given = params && typeof params === 'object' ? params : null;
+
+    if (declared.length === 0 && !given) return data;
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) return data;
+
+    const defaults = {};
+    for (const param of declared) {
+        if (typeof param?.name === 'string' && param.name !== '' && param.default !== undefined) {
+            defaults[param.name] = param.default;
+        }
+    }
+
+    const carried = data.param && typeof data.param === 'object' ? data.param : {};
+    return { ...data, param: { ...defaults, ...carried, ...(given ?? {}) } };
 }
