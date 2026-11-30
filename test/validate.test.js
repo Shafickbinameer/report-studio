@@ -229,7 +229,7 @@ describe('explainIssues names what each issue is about (issue #10)', async () =>
             expect(error.name).toBe('ReportError');
             expect(error.issues[0]).toBe('layout.page.width must be a positive number');
             expect(error.explained[0]).toBe('Page setup: width must be a positive number - it is -5');
-            expect(error.message).toContain('Detail band › box "frame"');
+            expect(error.message).toContain('layout.page.width must be a positive number');
         }
     });
 });

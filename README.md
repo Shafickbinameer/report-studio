@@ -1124,10 +1124,10 @@ Detail band › table "lines" › column "Qty": format.type "money" is not one o
 Detail band › box "frame": style.borderWidth must be a number of pixels greater than zero, such as 0.5 or 1 - it is 0
 ```
 
-That's the form the designer shows and a `ReportError`'s message uses
-(`error.explained`). `validateLayout` and `error.issues` keep the plain path
-form (`bands[0].items[1].style.borderWidth …`) for code that matches on it;
-`explainIssues(layout, issues)` turns one into the other.
+That's the form the designer shows, and a `ReportError` carries it as
+`error.explained`. `validateLayout`, `error.issues` and the error's message
+keep the plain path form (`bands[0].items[1].style.borderWidth …`) for code
+that matches on it; `explainIssues(layout, issues)` turns one into the other.
 
 ## Licence
 

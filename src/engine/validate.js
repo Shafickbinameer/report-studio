@@ -55,8 +55,8 @@ export const IMAGE_FITS = ['contain', 'cover', 'fill'];
 /** Thrown for a layout the engine cannot work with. */
 export class ReportError extends Error {
     constructor(message, issues = [], explained = null) {
-        const lines = explained ?? issues;
-        super(lines.length ? `${message}\n  - ${lines.join('\n  - ')}` : message);
+        /** the message keeps the issues' own wording, which a host may match on */
+        super(issues.length ? `${message}\n  - ${issues.join('\n  - ')}` : message);
         this.name = 'ReportError';
         this.issues = issues;
         /** the same issues, each naming the band and item it is about - see explainIssues */
