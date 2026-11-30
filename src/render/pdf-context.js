@@ -20,9 +20,41 @@
  * text. Each distinct stretch is drawn once per document however often it
  * recurs, so the ₹ in front of every amount is one picture. A line in any other
  * family (a web font) is a picture as a whole.
+ *
+ * Unless the host handed in the font (the `fonts` option): a .ttf for a family.
+ * Then text in that family - or text a built-in font lacks and that font has,
+ * the ₹ in a Helvetica line - is written in it, embedded (truetype.js,
+ * pdf-font.js), as real text: glyphs a reader can select, copy and search.
+ * Each character goes to the first font of its line's family stack that has
+ * it, as a browser picks, then to any handed-in font that has it.
+ *
+ * Which glyphs, and where, is shaping. Latin, Greek, Cyrillic and symbols are
+ * a glyph a character, side by side, and that is done here (simpleShape).
+ * Kannada, Tamil, Malayalam and the other complex scripts reorder and join
+ * their glyphs, which takes a real shaper - harfbuzz - and this package has
+ * no dependencies, so the host hands one in (the `shaper` option, see
+ * README). Without one, those scripts stay pictures, as before.
  */
 
 import { measureText, graphemes } from '../engine/text-metrics.js';
+import { loadFont, simpleShape, needsShaping, TrueTypeFont } from '../engine/truetype.js';
+import { hex4 } from '../engine/pdf-font.js';
+import { pdfString } from '../engine/pdf.js';
+
+
+/**
+ * What the host's shaper is: a text and the font to set it in, to the glyphs
+ * that draw it, left to right as they sit on the line, in font units. cluster
+ * is the UTF-16 index in the text of the first character the glyph is for -
+ * harfbuzz's cluster, with the text added as UTF-16 (harfbuzzjs's addText).
+ * Returning null leaves the text to the package (a picture, for a script that
+ * needs shaping).
+ *
+ * @callback Shaper
+ * @param {string} text
+ * @param {TrueTypeFont} font its `data` is the file's bytes, to load the same font into the shaper
+ * @returns {Array<{glyph: number, cluster: number, xAdvance: number, xOffset?: number, yOffset?: number}>|null}
+ */
 
 
 /** device pixels per page pixel a line of text is drawn at when it has to be a picture: 288 dpi */
@@ -81,6 +113,11 @@ export class PdfContext {
      * @param {Map<object, string>} [options.pictures] each loaded picture, as
      *   the name doc.image gave it
      * @param {number} [options.textScale] see TEXT_RASTER_SCALE
+     * @param {Array<{family: string, data?: ArrayBuffer|Uint8Array, font?: TrueTypeFont,
+     *   weight?: string|number, style?: string, index?: number}>} [options.fonts]
+     *   TrueType fonts to write text in (see readFaces)
+     * @param {Shaper} [options.shaper] glyphs for a text in a font, for the
+     *   scripts simpleShape cannot do
      */
     constructor(doc, { width, height }, options = {}) {
         this.doc = doc;
@@ -90,6 +127,12 @@ export class PdfContext {
 
         this.pictures = options.pictures ?? new Map();
         this.textScale = Number(options.textScale) > 0 ? Number(options.textScale) : TEXT_RASTER_SCALE;
+
+        this.faces = readFaces(options.fonts);
+        this.shaper = typeof options.shaper === 'function' ? options.shaper : null;
+
+        /** font CSS -> the faces its family stack draws in, worked out once a page */
+        this.stacks = new Map();
 
         /** what the drawing has asked for, as a canvas keeps it */
         this.state = {
@@ -305,59 +348,249 @@ export class PdfContext {
     }
 
     /**
-     * A line of text. In a built-in font's family, every stretch of it the
-     * font can show is text, and each stretch it cannot - a rupee sign, a
-     * Tamil word - is a picture the browser drew, set in its place on the
-     * line. So "₹ 1,250.00" is one small picture of ₹, shared by every amount
-     * in the document, followed by text. In any other family the whole line is
-     * a picture.
+     * A line of text, cut where it turns from one font to another (faceRuns):
+     * each stretch a built-in font can show is text in it; each a handed-in
+     * font has is text in that, embedded; and each no font here has - a rupee
+     * sign, a Tamil word, with no font for it - is a picture the browser drew,
+     * set in its place on the line. So "₹ 1,250.00" is one small picture of ₹,
+     * shared by every amount in the document, followed by text. A line in a
+     * family that is neither built in nor handed in is a picture as a whole.
      */
     fillText(text, x, y) {
         const str = String(text ?? '').replace(/[\u0000-\u001f]/g, ' ');
         if (str === '' || this.state.fill.rgba[3] <= 0) return;
 
-        const kind = familyKind(this.state.font.family);
         const baseline = y + this.baselineShift();
         const browser = scratchContext() !== null;
+        let faces = this.facesFor(this.state.font);
 
-        if (kind) {
-            const bytes = winAnsi(str);
-
-            if (bytes !== null) {
-                this.textRun(bytes, kind, this.alignX(x, () => this.textWidth(str, kind)), baseline);
-                return;
-            }
-
-            if (browser) {
-                const runs = splitRuns(str).map(run => {
-                    if (run.bytes !== null) return { ...run, width: this.textWidth(run.text, kind) };
-                    const shot = this.textShot(run.text);
-                    return { ...run, shot, width: shot.advance };
-                });
-
-                let at = this.alignX(x, () => runs.reduce((sum, run) => sum + run.width, 0));
-
-                for (const run of runs) {
-                    if (run.shot) this.placeShot(run.shot, at, baseline);
-                    else this.textRun(run.bytes, kind, at, baseline);
-                    at += run.width;
-                }
-                return;
-            }
-        } else if (browser) {
-            const shot = this.textShot(str);
-            this.placeShot(shot, this.alignX(x, () => shot.advance), baseline);
+        /** the common case, a Latin line in a built-in font, without cutting it into characters */
+        const bytes = faces?.[0].kind ? winAnsi(str) : null;
+        if (bytes !== null) {
+            const kind = faces[0].kind;
+            this.textRun(bytes, kind, this.alignX(x, () => this.textWidth(str, kind)), baseline);
             return;
         }
 
-        /**
-         * No browser to draw it: the built-in font, with what it cannot show
-         * as question marks, rather than a line missing from the page.
-         */
-        warnOnce('A PDF made outside a browser cannot draw text the built-in fonts lack; it is replaced with "?".');
-        const plain = Array.from(str, ch => (winAnsi(ch) === null ? '?' : ch)).join('');
-        const font = kind ?? 'sans';
-        this.textRun(winAnsi(plain), font, this.alignX(x, () => this.textWidth(plain, font)), baseline);
+        if (!faces) {
+            if (browser) {
+                const shot = this.textShot(str);
+                this.placeShot(shot, this.alignX(x, () => shot.advance), baseline);
+                return;
+            }
+            faces = [{ kind: 'sans' }, ...this.fallbacks(this.state.font, [])];
+        }
+
+        let runs = this.faceRuns(str, faces).map(run => this.measureRun(run));
+
+        if (!browser && runs.some(run => run.picture)) {
+            /**
+             * No browser to draw it: the built-in font, with what no font
+             * here can show as question marks, rather than a line missing
+             * from the page.
+             */
+            warnOnce('A PDF made outside a browser cannot draw text the built-in fonts lack; it is replaced with "?".');
+            const kind = faces.find(face => face.kind)?.kind ?? 'sans';
+            runs = mergeRuns(runs.map(run => (run.picture ? questionMarks(run.text, kind) : run)))
+                .map(run => (run.bytes !== undefined ? { ...run, width: this.textWidth(run.text, run.kind) } : run));
+        }
+
+        runs = runs.map(run => (run.picture ? { ...run, shot: this.textShot(run.text) } : run));
+        for (const run of runs) if (run.shot) run.width = run.shot.advance;
+
+        let at = this.alignX(x, () => runs.reduce((sum, run) => sum + run.width, 0));
+
+        for (const run of runs) {
+            if (run.shot) this.placeShot(run.shot, at, baseline);
+            else if (run.shaped) this.glyphRun(run.embedded, run.shaped, run.text, at, baseline);
+            else this.textRun(run.bytes, run.kind, at, baseline);
+            at += run.width;
+        }
+    }
+
+    /**
+     * The fonts a font's family stack draws in, in order: each name in it
+     * that is a handed-in font (the nearest weight and slant of that family)
+     * or a built-in one, then every other handed-in font, as the fallback a
+     * browser would go looking for. Null when the stack's first name is
+     * neither - a web font the page was drawn in, which only a picture of the
+     * browser's drawing looks like.
+     *
+     * @returns {Array<{kind?: string, font?: TrueTypeFont}>|null}
+     */
+    facesFor(font) {
+        if (this.stacks.has(font.css)) return this.stacks.get(font.css);
+
+        const list = [];
+        const names = String(font.family ?? '').split(',').map(name => name.trim().replace(/^["']|["']$/g, '').toLowerCase());
+
+        for (const [i, name] of names.entries()) {
+            const embedded = nearestFace(this.faces.filter(face => face.family === name), font);
+            const kind = embedded ? null : kindOf(name);
+
+            if (embedded) {
+                if (!list.some(face => face.font === embedded.font)) list.push({ font: embedded.font });
+            } else if (kind) {
+                if (!list.some(face => face.kind === kind)) list.push({ kind });
+            } else if (i === 0) {
+                break;
+            }
+        }
+
+        const faces = list.length ? [...list, ...this.fallbacks(font, list)] : null;
+        this.stacks.set(font.css, faces);
+        return faces;
+    }
+
+    /** the handed-in fonts not already in a list, those of the font's weight and slant first */
+    fallbacks(font, list) {
+        return this.faces
+            .filter(face => !list.some(other => other.font === face.font))
+            .map((face, i) => ({ face, score: (face.bold === font.bold ? 2 : 0) + (face.italic === font.italic ? 1 : 0), i }))
+            .sort((a, b) => b.score - a.score || a.i - b.i)
+            .filter((entry, i, all) => all.findIndex(other => other.face.font === entry.face.font) === i)
+            .map(({ face }) => ({ font: face.font }));
+    }
+
+    /**
+     * A line cut into stretches by the font that will draw them: each
+     * character - as a reader sees one, so a vowel sign stays with its
+     * consonant - to the first face that has it. A face that is a handed-in
+     * font has a character when its cmap does, and, for a script that needs
+     * shaping, only when there is a shaper to shape it. A character no face
+     * has goes in a stretch with none: a picture.
+     *
+     * @returns {Array<{text: string, face: object|null}>}
+     */
+    faceRuns(str, faces) {
+        const runs = [];
+
+        for (const ch of graphemes(str)) {
+            const face = faces.find(f => this.faceHas(f, ch)) ?? null;
+            const last = runs.at(-1);
+
+            if (last && last.face === face) last.text += ch;
+            else runs.push({ text: ch, face });
+        }
+
+        return runs;
+    }
+
+    faceHas(face, ch) {
+        if (face.kind) return winAnsi(ch) !== null;
+        if (!this.shaper && needsShaping(ch)) return false;
+        return face.font.covers(ch) || face.font.covers(ch.normalize('NFC'));
+    }
+
+    /** a stretch with what drawing it takes: its bytes, its glyphs, or the word that it is a picture */
+    measureRun(run) {
+        const { text, face } = run;
+
+        if (face?.kind) return { text, kind: face.kind, bytes: winAnsi(text), width: this.textWidth(text, face.kind) };
+
+        if (face?.font) {
+            const embedded = this.doc.embedFont(face.font);
+            const shaped = this.shape(text, embedded);
+            if (shaped) return { text, embedded, shaped, width: shaped.advance * this.state.font.size / face.font.unitsPerEm };
+        }
+
+        return { text, picture: true, width: 0 };
+    }
+
+    /**
+     * A text's glyphs in a handed-in font, from the host's shaper where there
+     * is one and simpleShape where the script needs none, with what they read
+     * as recorded for the ToUnicode map. Once a document for each text: the
+     * same name on every page is shaped once.
+     *
+     * @returns {{glyphs: object[], advance: number, plain: boolean}|null} null
+     *   when the text needs a shaper and there is none, or it gave nothing
+     */
+    shape(text, embedded) {
+        const key = `glyphs\u0000${embedded.name}\u0000${text}`;
+        if (this.doc.cache.has(key)) return this.doc.cache.get(key);
+
+        const font = embedded.font;
+        let glyphs = null;
+
+        if (this.shaper) {
+            try {
+                glyphs = cleanGlyphs(this.shaper(text, font), text, font);
+            } catch (error) {
+                warnOnce(`The PDF shaper failed (${error?.message ?? error}); text it could not shape is drawn without it.`);
+            }
+        }
+
+        if (!glyphs && !needsShaping(text)) glyphs = simpleShape(text, font);
+
+        let shaped = null;
+        if (glyphs?.length) {
+            const plain = embedded.record(text, glyphs);
+            shaped = { glyphs, advance: glyphs.reduce((sum, g) => sum + g.xAdvance, 0), plain };
+        }
+
+        this.doc.cache.set(key, shaped);
+        return shaped;
+    }
+
+    /**
+     * A stretch of text in a handed-in font, its left end at `left`: the
+     * glyphs as Identity-H hex in one TJ, each moved by what the shaper said
+     * where that is not the font's own advance - a TJ number for across, the
+     * text rise (Ts) for up and down, which TJ cannot do. The rise is text
+     * state and outlives ET, so it is put back to 0 before the end.
+     *
+     * Wrapped in an ActualText span when the glyphs alone would not read back
+     * as the text (see EmbeddedFont.record), so copying it gives what was
+     * written.
+     */
+    glyphRun(embedded, shaped, text, left, baseline) {
+        const font = this.state.font;
+        const em = embedded.font.unitsPerEm;
+        const k = 1000 / em;
+
+        this.setFill();
+
+        const tf = `/${embedded.name} ${n(font.size)}`;
+        const set = this.pdf.font === tf ? '' : `${tf} Tf `;
+        this.pdf.font = tf;
+
+        const parts = [];
+        let array = [];
+        let rise = 0;
+        let owed = 0;
+
+        const flush = () => {
+            if (array.length) parts.push(`[${array.join(' ')}] TJ`);
+            array = [];
+        };
+
+        for (const g of shaped.glyphs) {
+            const dy = n(g.yOffset * font.size / em);
+            if (dy !== rise) {
+                flush();
+                parts.push(`${dy} Ts`);
+                rise = dy;
+            }
+
+            /** a TJ number moves the next glyph left by that many thousandths of an em */
+            const before = n(owed - g.xOffset * k);
+            if (before !== 0) array.push(String(before));
+
+            /** glyphs with nothing between them share one string */
+            const hex = hex4(g.glyph);
+            const last = array.at(-1);
+            if (last?.startsWith('<')) array[array.length - 1] = `${last.slice(0, -1)}${hex}>`;
+            else array.push(`<${hex}>`);
+
+            owed = embedded.width(g.glyph) - g.xAdvance * k + g.xOffset * k;
+        }
+
+        flush();
+        if (rise !== 0) parts.push('0 Ts');
+
+        const body = `BT ${set}1 0 0 -1 ${n(left)} ${n(baseline)} Tm ${parts.join(' ')} ET`;
+        this.ops.push(shaped.plain ? body : `/Span << /ActualText ${pdfString(text)} >> BDC ${body} EMC`);
     }
 
     /** a stretch of text in a built-in font, its left end at `left` */
@@ -694,22 +927,103 @@ function readFont(value) {
 }
 
 
-/** which built-in font a family stack is, by its first name; null for any other */
-function familyKind(stack) {
-    const key = String(stack ?? '');
-    if (!kinds.has(key)) kinds.set(key, readFamilyKind(key));
-    return kinds.get(key);
-}
-
-const kinds = new Map();
-
-function readFamilyKind(stack) {
-    const first = String(stack ?? '').split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
-
+/** which built-in font a family name (unquoted, lower case) is; null for any other */
+function kindOf(name) {
     for (const [kind, names] of Object.entries(FAMILIES)) {
-        if (names.includes(first)) return kind;
+        if (names.includes(name)) return kind;
     }
     return null;
+}
+
+
+/* ------------------------------------------------------- handed-in fonts */
+
+/**
+ * The `fonts` option as faces to pick from: each font parsed (once per file -
+ * loadFont keeps them), its family as a stack names it, and whether it is
+ * bold or italic - as the host says, or else as the font says of itself.
+ */
+function readFaces(list) {
+    if (!Array.isArray(list)) return [];
+
+    return list.filter(Boolean).map(entry => {
+        const font = entry.font instanceof TrueTypeFont ? entry.font : loadFont(entry.data, { index: entry.index });
+        const weight = String(entry.weight ?? font.weight).toLowerCase();
+        const style = entry.style === undefined ? (font.italicAngle !== 0 || (font.macStyle & 2) ? 'italic' : 'normal') : String(entry.style);
+
+        return {
+            family: String(entry.family ?? font.family).trim().replace(/^["']|["']$/g, '').toLowerCase(),
+            font,
+            bold: weight === 'bold' || weight === 'bolder' || Number(weight) >= 600,
+            italic: /italic|oblique/i.test(style)
+        };
+    });
+}
+
+/** of one family's faces, the one nearest the weight and slant asked for: weight first, the first given on a tie */
+function nearestFace(faces, font) {
+    let best = null;
+    let bestScore = -1;
+
+    for (const face of faces) {
+        const score = (face.bold === font.bold ? 2 : 0) + (face.italic === font.italic ? 1 : 0);
+        if (score > bestScore) {
+            best = face;
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
+/**
+ * A shaper's answer, checked: a list of glyphs, each a glyph the font has, a
+ * cluster inside the text, and numbers for the advance and offsets - the
+ * font's advance and none where it gave none. The names harfbuzzjs 0.x's
+ * buffer.json() gives (g, cl, ax, dx, dy) are taken too. Anything that is
+ * not a list is no answer.
+ */
+function cleanGlyphs(result, text, font) {
+    if (!Array.isArray(result)) return null;
+
+    const last = Math.max(0, text.length - 1);
+
+    return result.map(g => {
+        const id = Number(g?.glyph ?? g?.g);
+        const glyph = Number.isInteger(id) && id >= 0 && id < font.numGlyphs ? id : 0;
+        const cluster = Math.min(Math.max(Math.floor(Number(g?.cluster ?? g?.cl)) || 0, 0), last);
+        const xAdvance = Number(g?.xAdvance ?? g?.ax);
+        const xOffset = Number(g?.xOffset ?? g?.dx);
+        const yOffset = Number(g?.yOffset ?? g?.dy);
+
+        return {
+            glyph,
+            cluster,
+            xAdvance: Number.isFinite(xAdvance) ? xAdvance : font.advance(glyph),
+            xOffset: Number.isFinite(xOffset) ? xOffset : 0,
+            yOffset: Number.isFinite(yOffset) ? yOffset : 0
+        };
+    });
+}
+
+/** a stretch no font here has, in a built-in font with question marks for what it lacks */
+function questionMarks(text, kind) {
+    const plain = Array.from(text, ch => (winAnsi(ch) === null ? '?' : ch)).join('');
+    return { text: plain, kind, bytes: winAnsi(plain) };
+}
+
+/** neighbouring stretches in the same built-in font as one */
+function mergeRuns(runs) {
+    const out = [];
+
+    for (const run of runs) {
+        const last = out.at(-1);
+        if (last && run.bytes !== undefined && last.bytes !== undefined && last.kind === run.kind) {
+            out[out.length - 1] = { ...last, text: last.text + run.text, bytes: last.bytes + run.bytes };
+        } else {
+            out.push(run);
+        }
+    }
+    return out;
 }
 
 

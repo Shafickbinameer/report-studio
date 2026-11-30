@@ -13,6 +13,7 @@ import { px } from './items.js';
 import { toPDF, pdfImage } from '../engine/pdf.js';
 import { PdfDocument } from '../engine/pdf-document.js';
 import { pageIndexes, pacer } from './pages.js';
+import { loadFont } from '../engine/truetype.js';
 
 
 /** 2 device pixels per layout pixel is 192 dpi - sharp on paper, light on memory */
@@ -92,6 +93,14 @@ const MAX_PICTURE = 2400;
  * word - is drawn by the browser and placed in the line as a picture, once per
  * document for each distinct stretch; a line in a web font is a picture whole.
  *
+ * Unless the host hands in the font. `fonts` are TrueType files by family:
+ * text in one of those families, and text the built-in fonts lack that one of
+ * them has, is written in it - embedded, cut down to the glyphs used - as real
+ * text. Scripts that need shaping (Kannada, Tamil, Malayalam, Arabic ...) also
+ * need `shaper`, harfbuzz as the host loads it; see pdf-context.js and the
+ * README. Load the same files as web fonts too, so the page is measured and
+ * wrapped in the font the PDF writes it in.
+ *
  * @param {object} report a buildPages result
  * @param {object} [options]
  * @param {string} [options.title]
@@ -103,12 +112,18 @@ const MAX_PICTURE = 2400;
  * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
  *   told after each page: `done` of `total`, phase 'pages'
  * @param {AbortSignal} [options.signal] cancels between pages; rejects with an AbortError
+ * @param {Array<{family: string, data: ArrayBuffer|Uint8Array, weight?: string|number, style?: string, index?: number}>} [options.fonts]
+ * @param {import('./pdf-context.js').Shaper} [options.shaper]
  * @returns {Promise<Uint8Array>}
  */
 export async function reportToVectorPDF(report, options = {}) {
     if (!Array.isArray(report?.pages)) {
         throw new TypeError('reportToVectorPDF takes a buildPages result: it has no `pages` array.');
     }
+
+    /** a font that cannot be read is the host's mistake, said before any page is drawn */
+    const fonts = (options.fonts ?? []).map(entry => (entry?.font ? entry : { ...entry, font: loadFont(entry?.data, { index: entry?.index }) }));
+    const shaper = options.shaper;
 
     const which = pageIndexes(report, options.pages);
     const pace = pacer(options, which.length);
@@ -147,7 +162,7 @@ export async function reportToVectorPDF(report, options = {}) {
 
         if (options.waitForFonts !== false) await loadFonts(pageFonts(page));
 
-        const ctx = new PdfContext(doc, { width, height }, { pictures });
+        const ctx = new PdfContext(doc, { width, height }, { pictures, fonts, shaper });
         drawPage(ctx, report, index, { images: loaded(images), theme: options.theme });
         doc.page(width, height, ctx.content());
 

@@ -242,6 +242,91 @@ the browser and placed in the line as a small picture, once per document. A
 line in a web font becomes a picture as a whole. From code, call
 `reportToVectorPDF(pages)`.
 
+#### Fonts in the PDF: ₹, Kannada, Tamil, Malayalam as real text
+
+To get that text as real text instead of pictures, pass the font files with
+`fonts`. The PDF embeds only the glyphs it uses, so a Kannada font of a few
+hundred kilobytes adds a few kilobytes to an invoice. The text can be
+selected, copied and searched.
+
+```js
+const kannada = await (await fetch('/fonts/NotoSansKannada-Regular.ttf')).arrayBuffer();
+const kannadaBold = await (await fetch('/fonts/NotoSansKannada-Bold.ttf')).arrayBuffer();
+
+const pdf = await reportToVectorPDF(pages, {
+    fonts: [
+        { family: 'Noto Sans Kannada', data: kannada },
+        { family: 'Noto Sans Kannada', data: kannadaBold, weight: 'bold' }
+    ],
+    shaper   // see below; needed for Kannada, not for ₹
+});
+```
+
+- A text item whose font family names one of these fonts is written in it.
+  The family is matched without regard to case, and each character goes to
+  the first font in the family list that has it, as in a browser. Give each
+  weight and style you use its own file. A bold or italic face is not faked.
+- Text that Helvetica, Times and Courier can't show, such as the ₹ in a
+  Helvetica line, also falls back to any of these fonts that has it.
+- Load the same files as web fonts (`@font-face`) too, so the page is
+  measured and wrapped in the font the PDF uses.
+- Only TrueType fonts (`.ttf`, or `.ttc` with `index`) are read. A `.otf` with
+  CFF outlines, WOFF and WOFF2 are refused with an error that says so. Noto
+  fonts are all available as `.ttf`.
+- The viewer's export and print take the same options:
+  `createViewer({ ..., pdf: { fonts, shaper } })`.
+
+Latin, Greek, Cyrillic and symbols such as ₹ need nothing more. Kannada, Tamil,
+Malayalam, Devanagari and the other Indic scripts, as well as Arabic and Thai,
+need *shaping*: letters change order and join into conjuncts, and marks are
+moved into place. That takes a real shaper, and Report Studio has no
+dependencies, so you pass one in. Without one, these scripts stay pictures as
+before (or `?` outside a browser).
+
+A shaper is a function `shaper(text, font)` that returns the glyphs, left to
+right, in font units:
+`[{ glyph, cluster, xAdvance, xOffset, yOffset }]`. Here `cluster` is the
+UTF-16 index of the first character the glyph stands for, and `font.data`
+holds the font file's bytes. Return `null` to leave a text to the package.
+This adapter uses [harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs) 1.x
+(`npm install harfbuzzjs`):
+
+```js
+import * as hb from 'harfbuzzjs';
+
+const hbFonts = new WeakMap();
+
+function shaper(text, font) {
+    let hbFont = hbFonts.get(font);
+    if (!hbFont) {
+        hbFont = new hb.Font(new hb.Face(new hb.Blob(font.data), font.index));
+        hbFonts.set(font, hbFont);
+    }
+
+    const buffer = new hb.Buffer();
+    buffer.addText(text);              // UTF-16, so clusters are UTF-16 indexes
+    buffer.guessSegmentProperties();   // script, language, direction
+    hb.shape(hbFont, buffer);
+
+    const positions = buffer.getGlyphPositions();
+    return buffer.getGlyphInfos().map((info, i) => ({
+        glyph: info.codepoint,          // a glyph id, after shaping
+        cluster: info.cluster,
+        xAdvance: positions[i].xAdvance,
+        xOffset: positions[i].xOffset,
+        yOffset: positions[i].yOffset
+    }));
+}
+```
+
+The same font object is passed in every time, so the adapter loads each font
+into harfbuzz only once.
+
+Copying shaped text gives back what was written in Chrome, Edge and Acrobat,
+which read the PDF's `ActualText`. Firefox's viewer (pdf.js) doesn't read it,
+so it copies the glyphs one by one, and a vowel sign that is drawn before its
+consonant comes out in drawn order.
+
 The toolbar's Print button (and ctrl+P) opens the browser's print dialog. In
 Chrome, Edge and other Chromium browsers on a computer, it hands the dialog
 that same PDF, so the dialog opens in about the time the PDF takes to write
