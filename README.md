@@ -678,6 +678,13 @@ Each rule is a condition and a style:
 Calculated columns, formulas in text and the conditions below all use one
 small language. Nothing in it is ever run as JavaScript.
 
+In the designer, the options in this section and the ones after it are on the
+rail: *Printing* on every item (Show when, Print on, Keep with next, Keep on
+one page), *Shows* and *Show when* on each column card, *Summary only* and
+*Keep each group on one page* under Grouping, and *Prints* (report, labels or
+letter), *Labels* and *Parameters* on the report rail. Values typed into a
+parameter's *Preview with* box are used by the preview only.
+
 | You write | Means |
 | --- | --- |
 | `qty`, `{qty}`, `customer.vip`, `lines[0].qty` | a field; braces are optional |
