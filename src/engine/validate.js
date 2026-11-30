@@ -9,7 +9,7 @@
 
 import { tablesOf, hasOwnGrouping, levelsOf, MAX_GROUP_LEVELS, GROUP_SORTS } from './tables.js';
 import {
-    FORMAT_TYPES, GROUPINGS, NEGATIVES, ZEROS, SYMBOL_POSITIONS, MAX_DECIMALS
+    FORMAT_TYPES, GROUPINGS, NEGATIVES, ZEROS, SYMBOL_POSITIONS, MAX_DECIMALS, LETTER_CASES
 } from './format.js';
 import { HIGHLIGHT_OPS, HIGHLIGHT_STYLE_KEYS } from './highlight.js';
 import { parseExpression } from './calculate.js';
@@ -576,7 +576,9 @@ function validateFormat(format, where, issues, typed) {
         issues.push(`${where}.decimals must be a whole number from 0 to ${MAX_DECIMALS}`);
     }
 
-    for (const key of ['symbol', 'pattern']) {
+    oneOf('letterCase', LETTER_CASES);
+
+    for (const key of ['symbol', 'pattern', 'unit', 'subunit', 'suffix']) {
         if (format[key] != null && typeof format[key] !== 'string') {
             issues.push(`${where}.${key} must be text`);
         }

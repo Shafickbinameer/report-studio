@@ -344,6 +344,12 @@ offers:
 - **Date or Date & time:** a layout such as `dd/MM/yyyy`, `dd-MMM-yyyy` or
   `d MMMM yyyy`, or a pattern of your own built from `yyyy MM MMM dd HH hh mm
   ss a`.
+- **Words:** the amount written out, as on a cheque or an invoice's "amount
+  chargeable" line. Indian digit groups give lakh and crore (`One Lakh Twenty
+  Thousand`); the others give million and billion. Optional: a unit
+  (`Rupees`), placed before or after; hundredths (`Paise` - without them a
+  fraction prints as `and 50/100`); an ending (`Only`); and the letters' case
+  (`One Hundred`, `ONE HUNDRED`, `one hundred`, `One hundred`).
 - **As it comes:** no formatting, which is the default.
 
 A sample line shows real values as you choose. In the layout file, a format
@@ -352,6 +358,14 @@ sits on the item or the column:
 ```json
 { "field": "amount", "label": "Amount", "format": { "type": "currency", "decimals": 0 } }
 ```
+
+```json
+{ "type": "text", "value": "{grandTotal}",
+  "format": { "type": "words", "grouping": "indian", "unit": "Rupees", "subunit": "Paise", "suffix": "Only" } }
+```
+
+prints `Rupees One Lakh Twenty Thousand Fifty and Fifty Paise Only` for
+`120050.5`. In Excel it stays text.
 
 **The report's defaults.** How digits are grouped, the currency symbol and the
 date layout are set once for the whole report, under *Numbers and dates* on the

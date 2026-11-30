@@ -17,6 +17,19 @@
  *   symbolPosition  'before' ₹1,234 | 'after' 1,234 ₹
  *   pattern         a date's layout, from the tokens in DATE_TOKENS
  *
+ * The 'words' type writes an amount out, as a cheque or an invoice's "amount
+ * chargeable" line does - in lakh and crore under Indian grouping, million and
+ * billion otherwise - with keys of its own:
+ *
+ *   unit            the currency's name, such as 'Rupees' or 'Dollars'
+ *   subunit         its hundredth's, such as 'Paise' or 'Cents'; without one,
+ *                   a fraction prints as "and 50/100"
+ *   suffix          what closes the line, such as 'Only'
+ *   letterCase      'title' One Hundred | 'upper' ONE HUNDRED |
+ *                   'lower' one hundred | 'sentence' One hundred
+ *
+ * `symbolPosition` places the unit: 'before' Rupees Ten | 'after' Ten Dollars.
+ *
  * The report has defaults of its own, as `layout.format` - the same keys with
  * no `type` - and an item's format says only what differs. Neutral unless the
  * report says otherwise: international grouping, no symbol, ISO dates.
@@ -50,7 +63,8 @@ export const INDIAN_DEFAULTS = Object.freeze({
     pattern: 'dd/MM/yyyy'
 });
 
-export const FORMAT_TYPES = ['text', 'number', 'currency', 'percent', 'date', 'datetime'];
+export const FORMAT_TYPES = ['text', 'number', 'currency', 'percent', 'date', 'datetime', 'words'];
+export const LETTER_CASES = ['title', 'upper', 'lower', 'sentence'];
 export const GROUPINGS = ['international', 'indian', 'none'];
 export const NEGATIVES = ['minus', 'brackets', 'trailing'];
 export const ZEROS = ['zero', 'dash', 'blank'];
@@ -127,6 +141,12 @@ export function effectiveFormat(format, defaults) {
         merged.symbolPosition = DEFAULT_FORMAT.symbolPosition;
     }
     if (typeof merged.symbol !== 'string') merged.symbol = '';
+    if (merged.type === 'words') {
+        for (const key of ['unit', 'subunit', 'suffix']) {
+            if (typeof merged[key] !== 'string') merged[key] = '';
+        }
+        if (!LETTER_CASES.includes(merged.letterCase)) merged.letterCase = 'title';
+    }
     if (typeof merged.pattern !== 'string' || merged.pattern === '') {
         merged.pattern = merged.type === 'datetime' ? 'yyyy-MM-dd HH:mm' : DEFAULT_FORMAT.pattern;
     }
@@ -165,6 +185,11 @@ export function formatValue(value, format, defaults) {
     if (NUMBER_TYPES.includes(f.type)) {
         const number = toNumber(value);
         return number === null ? String(value) : formatNumber(number, f);
+    }
+
+    if (f.type === 'words') {
+        const number = toNumber(value);
+        return number === null ? String(value) : amountInWords(number, f);
     }
 
     const parts = dateParts(value);
@@ -241,6 +266,8 @@ export function describeFormat(format, defaults) {
     if (DATE_TYPES.includes(f.type)) {
         return `${f.type === 'date' ? 'Date' : 'Date & time'} · ${f.pattern}`;
     }
+
+    if (f.type === 'words') return `Words · ${formatValue(1250.5, f)}`;
 
     const name = { number: 'Number', currency: 'Currency', percent: 'Percent' }[f.type];
     const sample = formatValue(f.type === 'percent' ? 1234.5678 : 1234567.891, f);
@@ -331,6 +358,138 @@ function withoutType(defaults) {
 }
 
 
+/* ---------------- words ---------------- */
+
+
+const ONES = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen',
+    'Eighteen', 'Nineteen'];
+
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+/** the international scales, a thousand apart */
+const SCALES = ['', 'Thousand', 'Million', 'Billion', 'Trillion', 'Quadrillion', 'Quintillion'];
+
+
+/**
+ * An amount written out: "Rupees One Lakh Twenty Thousand and Fifty Paise Only".
+ *
+ * Worked from the digits the format would print, not from the float - 0.1 +
+ * 0.2 is thirty paise, never twenty-nine - and the whole part is a BigInt, so
+ * a figure past a double's exact integers is still written as the digits say.
+ *
+ * @param {number} number
+ * @param {object} f a settled 'words' format
+ * @returns {string}
+ */
+function amountInWords(number, f) {
+    const digits = plainDigits(Math.abs(number), f.decimals);
+    const [whole, fraction = ''] = digits.split('.');
+
+    const isZero = /^[0.]*$/.test(digits);
+    if (isZero && f.zero === 'blank') return '';
+    if (isZero && f.zero === 'dash') return '-';
+
+    const indian = f.grouping === 'indian';
+    let text = wholeInWords(BigInt(whole), indian);
+
+    if (f.unit) text = f.symbolPosition === 'after' ? `${text} ${f.unit}` : `${f.unit} ${text}`;
+
+    if (/[1-9]/.test(fraction)) {
+        text += f.subunit
+            ? ` and ${wholeInWords(BigInt(fraction), indian)} ${f.subunit}`
+            : ` and ${fraction}/1${'0'.repeat(fraction.length)}`;
+    }
+
+    if (number < 0 && !isZero) text = `Minus ${text}`;
+    if (f.suffix) text += ` ${f.suffix}`;
+
+    return letterCase(text, f.letterCase);
+}
+
+
+/**
+ * A whole number in words. Indian: crore, lakh, thousand, hundred - and a
+ * hundred crore is "One Hundred Crore", the count of crores written out in
+ * turn. International: in threes - thousand, million, billion.
+ * @param {bigint} n
+ * @param {boolean} indian
+ * @returns {string}
+ */
+function wholeInWords(n, indian) {
+    if (n === 0n) return ONES[0];
+
+    const parts = [];
+
+    if (indian) {
+        const crore = n / 10000000n;
+        let rest = n % 10000000n;
+        if (crore > 0n) parts.push(`${wholeInWords(crore, true)} Crore`);
+
+        const lakh = rest / 100000n;
+        rest %= 100000n;
+        if (lakh > 0n) parts.push(`${belowHundred(Number(lakh))} Lakh`);
+
+        const thousand = rest / 1000n;
+        rest %= 1000n;
+        if (thousand > 0n) parts.push(`${belowHundred(Number(thousand))} Thousand`);
+
+        if (rest > 0n) parts.push(belowThousand(Number(rest)));
+
+        return parts.join(' ');
+    }
+
+    /** past the last scale's name, the count of them is written out in turn */
+    const top = 1000n ** BigInt(SCALES.length - 1);
+    if (n >= top * 1000n) {
+        const rest = n % top;
+        return `${wholeInWords(n / top, false)} ${SCALES[SCALES.length - 1]}` +
+            (rest > 0n ? ` ${wholeInWords(rest, false)}` : '');
+    }
+
+    for (let scale = 0; n > 0n; scale++) {
+        const chunk = Number(n % 1000n);
+        n /= 1000n;
+
+        if (chunk > 0) {
+            parts.unshift(SCALES[scale] ? `${belowThousand(chunk)} ${SCALES[scale]}` : belowThousand(chunk));
+        }
+    }
+
+    return parts.join(' ');
+}
+
+
+/** 1 to 999 */
+function belowThousand(n) {
+    const hundreds = Math.floor(n / 100);
+    const rest = n % 100;
+
+    const words = [];
+    if (hundreds) words.push(`${ONES[hundreds]} Hundred`);
+    if (rest) words.push(belowHundred(rest));
+
+    return words.join(' ');
+}
+
+
+/** 1 to 99 */
+function belowHundred(n) {
+    if (n < 20) return ONES[n];
+    return TENS[Math.floor(n / 10)] + (n % 10 ? ` ${ONES[n % 10]}` : '');
+}
+
+
+function letterCase(text, how) {
+    switch (how) {
+        case 'upper': return text.toUpperCase();
+        case 'lower': return text.toLowerCase();
+        case 'sentence': return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+        default: return text;
+    }
+}
+
+
 /* ---------------- dates ---------------- */
 
 
@@ -382,7 +541,9 @@ function formatDate(parts, pattern) {
  */
 export function excelNumberFormat(format, defaults) {
     const f = effectiveFormat(format, defaults);
-    if (!f) return null;
+
+    /** no number format writes words: the cell keeps the text the report printed */
+    if (!f || f.type === 'words') return null;
 
     if (DATE_TYPES.includes(f.type)) return excelDate(f.pattern);
 
@@ -469,7 +630,7 @@ function quote(text) {
  */
 export function excelValue(value, format, defaults) {
     const f = effectiveFormat(format, defaults);
-    if (!f) return null;
+    if (!f || f.type === 'words') return null;
 
     if (NUMBER_TYPES.includes(f.type)) return toNumber(value);
 

@@ -26,7 +26,7 @@ export type RuleStyle = LineStyle | 'none';
 
 export type ImageFit = 'contain' | 'cover' | 'fill';
 
-export type FormatType = 'text' | 'number' | 'currency' | 'percent' | 'date' | 'datetime';
+export type FormatType = 'text' | 'number' | 'currency' | 'percent' | 'date' | 'datetime' | 'words';
 
 /**
  * How values print, and how a workbook shows them. Every key is optional; what
@@ -51,6 +51,14 @@ export interface FormatDefaults {
      * default 'yyyy-MM-dd'
      */
     pattern?: string;
+    /** 'words': the currency's name, such as 'Rupees'; placed by symbolPosition */
+    unit?: string;
+    /** 'words': its hundredths, such as 'Paise'; without one a fraction prints as "and 50/100" */
+    subunit?: string;
+    /** 'words': what closes the line, such as 'Only' */
+    suffix?: string;
+    /** 'words': One Hundred | ONE HUNDRED | one hundred | One hundred; default 'title' */
+    letterCase?: 'title' | 'upper' | 'lower' | 'sentence';
 }
 
 /** what a highlight rule tests for */
