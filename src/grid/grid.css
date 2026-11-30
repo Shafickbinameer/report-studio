@@ -1,0 +1,140 @@
+/**
+ * grid.css is how the on-screen grid looks: one report table, scrolling.
+ *
+ * It looks like the table it shows. The cells take the font report.css draws a
+ * table's cells in, the header its quiet fill and weight, the rules its
+ * hairline - through the same custom properties, which grid.js sets from the
+ * table's own style the way items.js does on paper. A host that restyles its
+ * reports' tables through them restyles the grid with them.
+ *
+ * Every colour carries its fallback, as report.css's do: the palette lives in
+ * theme.css scoped to the two screens, and an application that links this file
+ * alone should still get a grid that looks like Report Studio rather than one
+ * that looks broken.
+ *
+ * Everything is scoped under .rs-grid, the class createGrid puts on the element
+ * it builds, so linking this styles nothing of the host page.
+ */
+
+.rs-grid {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--border, #cdd4db);
+  background: var(--surface, #fdfdfe);
+  color: var(--ink, #22272c);
+  font-family: var(--rs-cell-family, Helvetica, Arial, sans-serif);
+  font-size: var(--rs-cell-size, 12px);
+}
+
+.rs-grid *,
+.rs-grid *::before,
+.rs-grid *::after {
+  box-sizing: border-box;
+}
+
+/* the scroll container: the header stays at its top, the rows move under it */
+.rs-grid-viewport {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.rs-grid-viewport:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-strong, #cc6f20);
+}
+
+/**
+ * Sticky rather than a second element above the scroller, so the header scrolls
+ * sideways with the columns it labels and never has to be kept in step by hand.
+ */
+.rs-grid-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  min-width: 100%;
+  font-weight: 600;
+  background: var(--rs-head-bg, var(--surface-muted, #f1f3f5));
+  color: var(--rs-head-color, var(--rs-cell-color, inherit));
+  border-bottom: 1px solid var(--rs-rule-color, var(--border, #cdd4db));
+}
+
+/**
+ * The spacer: as tall as every row together, so the scroll bar is the whole
+ * list's. Contained, so a row moved inside it never makes the browser lay out
+ * anything outside.
+ */
+.rs-grid-body {
+  position: relative;
+  overflow: hidden;
+  contain: strict;
+  min-width: 100%;
+}
+
+/* rows are placed with a transform, so moving one is never a layout */
+.rs-grid-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  width: 100%;
+  color: var(--rs-cell-color, inherit);
+  border-bottom: 1px solid var(--rs-rule-color, var(--border, #cdd4db));
+  will-change: transform;
+}
+
+/**
+ * One line, with an ellipsis: a row that wrapped would be taller than the rest,
+ * and every row being one height is what lets the grid find the millionth
+ * without measuring the 999,999 above it.
+ */
+.rs-grid-cell {
+  flex: none;
+  height: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: var(--rs-grid-row-height, 28px);
+  border-right: 1px solid var(--rs-rule-color, var(--border, #cdd4db));
+}
+
+.rs-grid-head .rs-grid-cell {
+  line-height: var(--rs-grid-head-height, 32px);
+}
+
+.rs-grid.is-clickable .rs-grid-row:not(.rs-grid-group) {
+  cursor: pointer;
+}
+
+.rs-grid.is-clickable .rs-grid-row:not(.rs-grid-group):hover {
+  background: var(--accent-soft, #fdf1e9);
+}
+
+/**
+ * A group's header and footer lines: the band's text where the band puts it,
+ * set in one step for each level of a nested grouping. The fill is the header
+ * row's, so a group reads as a heading of the table rather than as a row of it.
+ */
+.rs-grid-group {
+  font-weight: 600;
+  background: var(--surface-muted, #f1f3f5);
+}
+
+.rs-grid-group-footer {
+  background: var(--surface, #fdfdfe);
+}
+
+.rs-grid-group-text {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: var(--rs-grid-row-height, 28px);
+}

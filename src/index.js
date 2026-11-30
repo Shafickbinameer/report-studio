@@ -85,6 +85,13 @@ export { reportToPDF, reportToVectorPDF, canvasImage, PDF_SCALE } from './render
 export { createViewer, openViewerWindow } from './preview/viewer.js';
 
 /**
+ * One table of a report as a scrolling on-screen grid that draws only the rows
+ * in view - for data too large to page through. Link `report-studio/grid.css`
+ * beside it.
+ */
+export { createGrid, MAX_SCROLL_HEIGHT } from './grid/grid.js';
+
+/**
  * Opens a blank window with the host's stylesheets in it, ready to be mounted
  * into - for a host that wants a screen of its own without using one of the
  * two helpers above.

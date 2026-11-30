@@ -547,10 +547,64 @@ import 'report-studio/viewer.css';
 | `report-studio/viewer.css` | the viewer's styles, the report's included |
 | `report-studio/designer.css` | the designer's styles, likewise |
 | `report-studio/report.css` | the report alone, for drawing pages with no chrome |
+| `report-studio/grid.css` | the on-screen grid's styles |
 
 The stylesheets style only what the viewer and designer draw. Your page's
 fonts, margins and CSS variables are left alone. The toolbar rearranges itself
 when the viewer is narrow, whether it is on a phone or in a side panel.
+
+## Large tables: the grid
+
+Paginating 100,000 rows takes a while, and nobody reads them a page at a time.
+`createGrid` shows one table of a layout as a scrolling grid instead. It only
+draws the rows that are on screen, so a million rows use a few dozen elements.
+
+```js
+import { createGrid } from 'report-studio';
+import 'report-studio/grid.css';
+
+const grid = createGrid('#orders', layout, { sales }, {
+    height: 600,                       // or give the container a height
+    onRowClick: (row, index) => openOrder(row.id)
+});
+
+grid.scrollToRow(25_000);
+grid.setData({ sales: newer });        // regroups, keeps the scroll position
+grid.rowCount;                         // data rows, group lines not counted
+grid.destroy();
+```
+
+It reads the table the same way the printed report does:
+
+* **Which table:** the first in the layout, or the one whose id you pass as
+  `options.table`.
+* **Data:** the same payload `buildPages` takes, or the table's rows as a
+  plain array. Calculated columns are filled in.
+* **Columns:** labels, the printed widths, alignment, each column's `format`
+  over the report's format defaults, and the `highlight` / `rowHighlight` rules.
+* **Grouping:** group header lines (indented per level) and footer lines, in
+  the order the layout's `sort` asks for. A band's text is filled in for each
+  group, totals included, and placed where the band puts it. A header band
+  with no text shows the group's value instead. Pass `groupFooters: false` to
+  leave footers out.
+
+Things to know:
+
+* Every line is the same height: the table's `rowHeight`, or
+  `options.rowHeight`. Cells stay on one line and end in an ellipsis instead
+  of wrapping. A group band is one line however tall it was designed, and only
+  its text is drawn (lines, boxes and pictures are left out).
+* Browsers can't scroll an element taller than about 16 million pixels
+  (Firefox) or 33 million (Chrome, Safari). Past `MAX_SCROLL_HEIGHT` (10
+  million pixels, which is about 357,000 rows of 28px) the grid scales the
+  scroll position. Every row can still be reached, and the scroll bar covers
+  the whole list, but one pixel of scrolling moves more than one pixel of rows.
+* `refresh()` redraws the rows on screen after you change rows in place. To add
+  or remove rows, call `setData`.
+* For React there's `ReportGrid` in `report-studio/react`. It takes `layout`,
+  `data`, `table`, `rowHeight`, `groupFooters` and `onRowClick` as props. Give
+  it a height with `style`. New `data` goes to the same grid, and a `ref` gives
+  you `scrollToRow`, `refresh` and `rowCount`.
 
 ## React
 

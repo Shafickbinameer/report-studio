@@ -480,6 +480,67 @@ export function openViewerWindow(
     options: Omit<ViewerOptions, 'mount'> & WindowOptions
 ): (ViewerHandle & { window: Window }) | null;
 
+
+/* ---------------------------------------------------------------- grid */
+
+/** a row of data, as the host passed it */
+export type GridRow = Record<string, unknown>;
+
+export interface GridOptions {
+    /** the id of the table to show; the first table in the layout when absent */
+    table?: string;
+    /** every line's height in pixels; the table's own rowHeight when absent */
+    rowHeight?: number;
+    /** the grid's height: pixels, or any CSS length. Absent, it fills its container */
+    height?: number | string;
+    /**
+     * called with a data row and its index in the grid's order - group lines
+     * are not rows and are not counted
+     */
+    onRowClick?: (row: GridRow, index: number) => void;
+    /** added to the grid's own element */
+    className?: string;
+    /** draw each group's footer line where the layout has one; default true */
+    groupFooters?: boolean;
+}
+
+export interface GridHandle {
+    /** brings a data row (0-based, group lines not counted) to the top of the view */
+    scrollToRow(n: number): void;
+    /** new data for the same layout: regroups and redraws, keeping the scroll position */
+    setData(data: ReportData | GridRow[]): void;
+    /** redraws the rows in view, for rows changed in place, and re-reads the view's height */
+    refresh(): void;
+    /** removes the grid from its container and stops listening */
+    destroy(): void;
+    /** how many data rows the grid holds */
+    readonly rowCount: number;
+    /** the grid's own element, inside the container */
+    readonly element: HTMLElement;
+}
+
+/**
+ * The tallest the grid's scroll area is made, in pixels. A list taller than
+ * this - over ~357,000 rows of 28px - has its scroll position scaled, since
+ * browsers clip elements past 16-33 million pixels.
+ */
+export const MAX_SCROLL_HEIGHT: number;
+
+/**
+ * One table of a layout as a scrolling grid that draws only the rows in view,
+ * for data too large to page through. Link `report-studio/grid.css` beside it.
+ *
+ * @param data the payload keyed by dataset name, as buildPages takes it, or
+ *   the table's rows themselves
+ * @throws {ReportError} when there is no such table or no rows for it
+ */
+export function createGrid(
+    container: Element | string,
+    layout: Layout,
+    data: ReportData | GridRow[],
+    options?: GridOptions
+): GridHandle;
+
 export interface OpenedWindow {
     window: Window;
     document: Document;

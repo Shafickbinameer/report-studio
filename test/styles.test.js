@@ -33,7 +33,8 @@ const SHEETS = [
     'src/render/report.css',
     'src/designer/styles.css',
     'src/preview/chrome.css',
-    'src/preview/styles.css'
+    'src/preview/styles.css',
+    'src/grid/grid.css'
 ];
 
 /** braces inside comments and strings would skew the count */
