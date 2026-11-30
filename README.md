@@ -673,6 +673,162 @@ Each rule is a condition and a style:
   bold) and both Excel sheets all use the same rules. Excel cells are styled
   as printed; they aren't live Excel conditional formats.
 
+### Formulas and conditions
+
+Calculated columns, formulas in text and the conditions below all use one
+small language. Nothing in it is ever run as JavaScript.
+
+| You write | Means |
+| --- | --- |
+| `qty`, `{qty}`, `customer.vip`, `lines[0].qty` | a field; braces are optional |
+| `12`, `"Paid"`, `'Paid'`, `true`, `false`, `null` | a number, text, yes, no, nothing |
+| `+ - * / %` | arithmetic |
+| `= != < <= > >=` (also `==` and `<>`) | comparisons: numbers as numbers, text ignoring case |
+| `and`, `or`, `not` (also `&&`, `\|\|`, `!`) | logic |
+| `if(test, then, else)` | `then` when the test holds, else `else` |
+| `isEmpty(x)` | whether `x` is nothing or blank text |
+| `round(x, 2)`, `abs(x)`, `min(a, b)`, `max(a, b)` | as you'd expect |
+| `sum(x)`, `avg(x)`, `min(x)`, `max(x)`, `count()` | over the rows in scope |
+
+A test holds when its value is something: not nothing, blank, zero, `false`
+or the text `"false"`.
+
+**A formula in a text item** is a placeholder that starts with `=`:
+
+```
+Status: {= if(balance > 0, "Due", "Paid") }
+{= if(sum(amount) > 100000, "Large order", "Order") }
+```
+
+In most bands, fields come from the report's data and `sum()` and the like
+run over the first table's rows. In a group header or footer, fields come from
+the group's row (then the data), and `sum()` runs over the group's rows. A
+number prints in the item's format; a yes/no test prints `Yes` or `No`.
+
+**A calculated column** can give text too:
+`"expression": "if({qty} >= 10, \"Bulk\", \"Single\")"`.
+
+**Show an item only when…** Give any item a `visibleWhen`:
+
+```json
+{ "type": "text", "id": "address", "value": "{customer.address}", "visibleWhen": "header.withAddress" }
+{ "type": "table", "id": "lines", "visibleWhen": "count() > 0" }
+```
+
+- An item hidden in the detail band closes up its space: what's under it
+  moves up. In a page or report header or footer, the space is left empty.
+- In a group header or footer, the condition is asked for each group, so a
+  "Top region" badge can show on some groups only.
+
+**Show a column only when…** A column takes `visibleWhen` too, e.g.
+`"visibleWhen": "sum(discount) > 0"` to show a Discount column only when
+some row has one. The other columns share its width.
+
+**Group rows in group bands.** In a group header or footer, `{region}` reads
+the group's row, as it always has. `{row.region}` says the same thing
+explicitly, and `{first(manager)}` and `{last(date)}` read the group's first
+and last non-blank values.
+
+### Parameters
+
+Values chosen when the report is printed - a meeting date, a branch, a
+"draft" flag. Declare them on the layout and read them as `{param.name}`, in
+text, formulas and conditions:
+
+```json
+"params": [
+  { "name": "meetingDate", "label": "Meeting date", "type": "date" },
+  { "name": "draft", "default": false }
+]
+```
+
+```js
+buildPages(layout, data, { params: { meetingDate: '2026-12-01' } });
+```
+
+A parameter that isn't passed prints its `default`. `type` (`text`, `number`
+or `date`) tells the designer what to ask for.
+
+### Page totals and page-only items
+
+For ledgers and statements that run over many pages:
+
+| Placeholder | Prints |
+| --- | --- |
+| `{pageTotal(amount)}` | this page's rows added up |
+| `{runningTotal(amount)}` | every page so far, this one included |
+| `{carriedForward(amount)}` | the same, for the foot of a page; blank on the last page |
+| `{broughtForward(amount)}` | every page before this one, for the top of the next; blank on page 1 |
+
+They add up every table on the page that has the field; `sales.amount` adds
+up only tables that read `sales`. They print in the item's format.
+
+To keep a whole line ("Carried forward: …") to the right pages, give the item
+`showOn`: `first`, `last`, `notFirst` or `notLast` (every page by default).
+
+```json
+{ "type": "text", "value": "Carried forward {carriedForward(amount)}", "showOn": "notLast" }
+```
+
+### Keeping things together
+
+- **`keepTogether: true` on a table** moves it to a new page rather than split
+  it, when it would fit on one page but not on what's left of this one.
+- **`keepTogether: true` on a group level** does the same for each of its
+  groups: header, rows, footer, and any groups inside.
+- **`keepWithNext: true` on an item** (a heading, say) moves it to the next
+  page with whatever is under it, rather than leave it alone at the bottom.
+
+Something taller than a whole page still splits, since it can't be kept
+together.
+
+### Summary reports
+
+`"summary": true` on a grouped table prints only its group footers: one line
+per group, with no rows, column labels or group headers. To print a summary of
+any layout without changing it, use `buildPages(layout, data, { summary: true })`.
+
+### Labels
+
+`"mode": "labels"` prints one record per label, several across and down each
+sheet, for address labels, price tags and badges. Draw one label in the detail
+band; it's repeated for every record of `dataset`:
+
+```json
+"mode": "labels",
+"dataset": "customers",
+"labels": { "width": 240, "height": 120, "gapX": 8, "gapY": 0 }
+```
+
+- `across` and `down` are worked out from the page, or set them yourself.
+- `skip` leaves that many labels blank at the start of the first sheet, for a
+  sheet that's already partly used.
+- A label reads its record's fields as `{name}` and the report's data as
+  usual (`{company.name}`).
+- Page headers and footers print around each sheet, with `{page}`.
+- Use a text item's `overflow: "shrink"` or `"ellipsis"` to keep long names
+  inside the label.
+
+### Letters (mail merge)
+
+`"mode": "letter"` builds every band again for each record of `dataset`, so
+each member, customer or tenant gets their own letter of one or more pages:
+
+```json
+"mode": "letter",
+"dataset": "members"
+```
+
+- Text reads the record's fields (`Dear {name},`) mid-sentence, as anywhere.
+- A table in the letter can read a list inside the record (`"dataset": "lines"`
+  reads `record.lines`).
+- `{page}` and `{totalPages}` count within each letter. Each page also carries
+  `letter` (which letter it belongs to) and `letterPage`.
+
+For long paragraphs, set a text item's alignment to **Justify** (`"align":
+"justify"`): every line but a paragraph's last is spread to the full width, on
+screen, on canvas and in the PDF.
+
 ### Images
 
 An image item can get its picture in two ways:
@@ -700,6 +856,29 @@ for PNG, JPEG, GIF, WebP, AVIF and BMP. Anything else, including `javascript:`
 and SVG `data:` URIs, is not drawn. Remote images must be reachable from the
 viewer's page. The viewer waits for images to finish loading before it prints.
 
+**A picture per row.** A table column with `"type": "image"` draws its field
+as a picture, fitted into the cell (`"fit"`: `contain`, `cover` or `fill`).
+Row heights stay as declared, so set the table's `rowHeight` to the size you
+want the pictures. The same URL rules apply.
+
+```json
+{ "field": "photo", "label": "Photo", "width": 80, "type": "image", "fit": "cover" }
+```
+
+**Pictures behind a login.** When your API only serves images with a token,
+give the viewer a `loadImage` hook. It's called once per address, and can
+return a Blob, a URL (such as a `blob:` URL), an `<img>`, or a canvas. The
+answer is shown on screen and drawn into the PDF. `renderToCanvas`,
+`reportToPDF` and `reportToVectorPDF` take a `loadImage` option too.
+
+```js
+createViewer({
+    mount: '#report',
+    paginated,
+    loadImage: async (src) => (await fetch(src, { headers: { Authorization: `Bearer ${token}` } })).blob()
+});
+```
+
 ### With a bundler
 
 Vite, webpack and the rest resolve bare names themselves, so there is no import
@@ -722,6 +901,29 @@ import 'report-studio/viewer.css';
 The stylesheets style only what the viewer and designer draw. Your page's
 fonts, margins and CSS variables are left alone. The toolbar rearranges itself
 when the viewer is narrow, whether it is on a phone or in a side panel.
+
+## Large reports
+
+**Building pages without freezing the page.** `buildPagesAsync` builds the
+same pages as `buildPages`, but measures rows a few thousand at a time and
+hands the thread back in between. A spinner keeps turning, `onProgress` says
+how far it has got, and an `AbortSignal` can stop it:
+
+```js
+import { buildPagesAsync } from 'report-studio';
+
+const paginated = await buildPagesAsync(layout, data, {
+    signal: controller.signal,
+    onProgress: ({ done, total, phase }) => bar.textContent = `${phase} ${done} of ${total} rows`
+});
+```
+
+Measuring rows is nearly all of a long report's build time. A cell that fits
+its column is now measured once rather than word by word: a 100,000-row table
+builds in about a second, and the built pages take around 13 MB.
+
+To print part of a long report with progress and a Cancel button, see
+[Printing some pages](#printing-some-pages).
 
 ## Large tables: the grid
 
@@ -910,6 +1112,22 @@ const layout: Layout = await fetch('./reports/sales-summary.json')
 
 `Layout`, `ReportItem`, `PaginatedReport`, `ViewerHandle`, `ReportStore`,
 `DesignerHandle` and the component props are all exported as types.
+
+## When a layout is wrong
+
+`validateLayout(layout)` lists everything wrong with a layout at once, and
+`buildPages` throws a `ReportError` for a layout it can't use. Each message
+names what it's about and the value that was refused:
+
+```
+Detail band › table "lines" › column "Qty": format.type "money" is not one of: text, number, …
+Detail band › box "frame": style.borderWidth must be a number of pixels greater than zero, such as 0.5 or 1 - it is 0
+```
+
+That's the form the designer shows and a `ReportError`'s message uses
+(`error.explained`). `validateLayout` and `error.issues` keep the plain path
+form (`bands[0].items[1].style.borderWidth …`) for code that matches on it;
+`explainIssues(layout, issues)` turns one into the other.
 
 ## Licence
 

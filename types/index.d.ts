@@ -16,7 +16,43 @@ export type * from './layout.js';
  * Turns a layout file plus your data into a page list.
  * @throws {ReportError} when the layout or data cannot be used
  */
-export function buildPages(layout: Layout, data: ReportData): PaginatedReport;
+export function buildPages(layout: Layout, data: ReportData, options?: BuildOptions): PaginatedReport;
+
+export interface BuildOptions {
+    /** values for the layout's `params`, by name; read as `{param.name}` */
+    params?: Record<string, unknown>;
+    /** print every grouped table as its group footers only */
+    summary?: boolean;
+}
+
+export interface BuildProgress {
+    /** rows measured so far, of `total` */
+    done: number;
+    total: number;
+    phase: 'measure' | 'paginate';
+}
+
+/**
+ * buildPages a slice of rows at a time, handing the thread back between
+ * slices: the same result, with progress and a way to stop it.
+ */
+export function buildPagesAsync(layout: Layout, data: ReportData, options?: BuildOptions & {
+    onProgress?: (progress: BuildProgress) => void;
+    /** stops between slices; the promise rejects with an AbortError */
+    signal?: AbortSignal;
+    /** rows measured between pauses; 2000 by default */
+    slice?: number;
+}): Promise<PaginatedReport>;
+
+/** the data with the layout's parameters under `param`, defaults first, then `params` */
+export function withParams(layout: Layout, data: ReportData, params?: Record<string, unknown>): ReportData;
+
+/**
+ * validateLayout's issues, each naming the band, item, column or group level
+ * it is about, and the value that was refused:
+ * `Detail band › box "frame": style.borderWidth must be … - it is 0`
+ */
+export function explainIssues(layout: unknown, issues: string[]): string[];
 
 /** stage 1 of buildPages: fills in placeholders from the data */
 export function resolve(layout: Layout, data: ReportData): Layout;
@@ -39,9 +75,11 @@ export function validateLayout(layout: unknown): string[];
 
 /** thrown for a layout or data the engine cannot work with */
 export class ReportError extends Error {
-    constructor(message: string, issues?: string[]);
+    constructor(message: string, issues?: string[], explained?: string[] | null);
     name: 'ReportError';
     issues: string[];
+    /** the same issues, each naming what it is about - see explainIssues */
+    explained: string[];
 }
 
 export interface SearchOptions {
@@ -548,6 +586,13 @@ export interface ViewerOptions {
     title?: string;
     /** passed on to reportToVectorPDF by the PDF export and print */
     pdf?: Pick<VectorPDFOptions, 'fonts' | 'shaper'>;
+    /**
+     * Fetches a picture the page cannot load itself - one behind a login. Its
+     * answer is shown on screen and drawn in the PDF: a Blob, an address (a
+     * blob: URL, say), an <img>, or a canvas or ImageBitmap; null leaves the
+     * picture as it was.
+     */
+    loadImage?: (src: string) => Promise<Blob | string | CanvasImageSource | null>;
 }
 
 export interface ViewerHandle {

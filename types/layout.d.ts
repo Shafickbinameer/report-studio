@@ -146,6 +146,18 @@ interface ItemBase {
      * first - a higher layer covers a lower one. Unset counts as 0.
      */
     layer?: number;
+    /**
+     * Drawn only when this holds - an expression over the report's data, such
+     * as `header.withAddress` or `count() > 0` (in a group band, over the
+     * group's row). A hidden item in the detail band closes up its space.
+     */
+    visibleWhen?: string | null;
+    /** which pages it is drawn on; every page by default */
+    showOn?: 'all' | 'first' | 'last' | 'notFirst' | 'notLast';
+    /** starts a new page rather than end this one apart from the item under it */
+    keepWithNext?: boolean;
+    /** a table: not split over two pages when it fits on one */
+    keepTogether?: boolean;
     [key: string]: unknown;
 }
 
@@ -171,6 +183,12 @@ export interface TableColumn {
     /** the row property this column shows */
     field: string;
     label?: string;
+    /** 'image': the field holds a picture's address, drawn fitted into the cell */
+    type?: 'text' | 'image';
+    /** how an image column's picture sits in its cell; default 'contain' */
+    fit?: ImageFit;
+    /** shown only when this holds, an expression over the report's data; the others share its width */
+    visibleWhen?: string | null;
     width?: number;
     align?: Align;
     /**
@@ -220,6 +238,8 @@ export interface TableItem extends ItemBase {
     wrap?: boolean;
     /** styles whole rows by a field of the row; a column's own rules go on top */
     rowHighlight?: HighlightRule[] | null;
+    /** a grouped table: print its group footers only, one line per group */
+    summary?: boolean;
     style?: TableStyle;
 }
 
@@ -287,6 +307,8 @@ export interface GroupLevel {
     sort?: 'asc' | 'desc' | null;
     /** start each of this level's groups, after the table's first, on a new page */
     newPage?: boolean;
+    /** keep each of this level's groups on one page when it fits one */
+    keepTogether?: boolean;
     [key: string]: unknown;
 }
 
@@ -314,7 +336,40 @@ export interface Layout {
     /** what every item's and column's format falls back on */
     format?: FormatDefaults | null;
     bands: Band[];
+    /** values chosen when the report is printed, read as `{param.name}` */
+    params?: LayoutParam[] | null;
+    /**
+     * 'labels': one record of `dataset` per label, several to a sheet, the
+     * detail band drawn as one label. 'letter': every band built afresh for
+     * each record of `dataset`. 'report' (the default) is a report.
+     */
+    mode?: 'report' | 'labels' | 'letter';
+    /** the label sheet, for mode 'labels'; pixels */
+    labels?: LabelSheet | null;
     [key: string]: unknown;
+}
+
+/** one of a report's parameters */
+export interface LayoutParam {
+    /** what follows `param.` in a placeholder: letters, digits and _ */
+    name: string;
+    label?: string;
+    type?: 'text' | 'number' | 'date';
+    /** what it prints when nobody sets it */
+    default?: unknown;
+}
+
+/** a sheet of labels, in pixels */
+export interface LabelSheet {
+    width: number;
+    height: number;
+    gapX?: number;
+    gapY?: number;
+    /** how many fit across and down; worked out from the page when left out */
+    across?: number;
+    down?: number;
+    /** labels left blank at the start of the first sheet, for one already partly used */
+    skip?: number;
 }
 
 /**
