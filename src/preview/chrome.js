@@ -1,6 +1,6 @@
 /**
- * chrome.js is the viewer's own markup: the toolbar, the floating pager and the
- * export menu.
+ * chrome.js is the viewer's own markup: the toolbar, the floating pager, the
+ * export menu and the print dialog.
  *
  * It lives here rather than in a page because the viewer is something an
  * application mounts, and an API whose first instruction is "copy these 144
@@ -33,8 +33,17 @@ const GLYPHS = {
         + '<path d="M4.5 9.5h7v3.75h-7z"/>'),
     caret: glyph('<path d="M5 6.5 8 9.5l3-3"/>', 14),
     /** a sheet with its corner turned - a file, which is what each format makes */
-    file: glyph('<path d="M4 2.25h5.25L12 5v8.75H4z"/><path d="M9 2.25V5.25h3"/>')
+    file: glyph('<path d="M4 2.25h5.25L12 5v8.75H4z"/><path d="M9 2.25V5.25h3"/>'),
+    close: glyph('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>')
 };
+
+
+/**
+ * Each viewer's print dialog needs ids of its own - a radio group is one group
+ * by its name, and a label finds its field by id - and two viewers on a page
+ * must not share them, or choosing a range in one would clear the other's.
+ */
+let dialogs = 0;
 
 
 /**
@@ -55,6 +64,8 @@ const EXPORT_FORMATS = [
  * @returns {string} the whole of the viewer's chrome
  */
 export function chrome({ title = 'Report Studio' } = {}) {
+    const id = `report-print-${++dialogs}`;
+
     return `
 <!--
         A header, not role="toolbar": that role promises arrow-key roving focus
@@ -169,5 +180,77 @@ export function chrome({ title = 'Report Studio' } = {}) {
         <button type="button" data-role="next" title="Next page (right arrow)"
             aria-label="Next page">${GLYPHS.right}</button>
     </div>
+
+    ${printDialog(id)}
 `;
+}
+
+
+/**
+ * Which pages to print or save, and then how far along the PDF is.
+ *
+ * A dialog rather than a menu, unlike Export: there is something to type, and
+ * for a long report there is then something to wait for - "page 212 of 340" -
+ * with a way out of it. It is the one dialog shell both screens use
+ * (shared/modal.css), so it looks like every other question the product asks.
+ *
+ * The range field sits beside its radio rather than inside its label: a click
+ * in a field inside a label is the field's, but a tap on a phone landing a
+ * pixel off it would be the label's, and would flip the choice back.
+ *
+ * @param {string} id what this viewer's ids start with
+ */
+function printDialog(id) {
+    return `
+    <div class="modal print-dialog" data-role="print-dialog" hidden>
+        <div class="modal-backdrop" data-role="print-backdrop"></div>
+
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+            <h2 id="${id}-title" data-role="print-title">Print</h2>
+            <button type="button" class="modal-close" data-role="print-close"
+                title="Close (Esc)" aria-label="Close">${GLYPHS.close}</button>
+
+            <div class="print-choices" role="radiogroup" aria-labelledby="${id}-pages">
+                <p class="print-label" id="${id}-pages">Pages</p>
+
+                <label class="print-choice">
+                    <input type="radio" name="${id}-pages" value="all" data-role="print-all" checked>
+                    <span>All</span>
+                    <span class="print-aside" data-role="print-all-note"></span>
+                </label>
+
+                <label class="print-choice">
+                    <input type="radio" name="${id}-pages" value="current" data-role="print-current">
+                    <span>Current page</span>
+                    <span class="print-aside" data-role="print-current-note"></span>
+                </label>
+
+                <div class="print-choice print-choice-range">
+                    <label>
+                        <input type="radio" name="${id}-pages" value="range" data-role="print-range-choice">
+                        <span>Range</span>
+                    </label>
+                    <input type="text" class="print-range" data-role="print-range"
+                        placeholder="1-3, 5, 8-" aria-label="Pages, such as 1-3, 5, 8-"
+                        aria-describedby="${id}-note" spellcheck="false" autocomplete="off">
+                </div>
+            </div>
+
+            <p class="modal-summary print-note" id="${id}-note" data-role="print-note"
+                data-state="idle" aria-live="polite"></p>
+
+            <div class="print-progress" data-role="print-progress" hidden>
+                <div class="print-bar" data-role="print-bar" role="progressbar"
+                    aria-labelledby="${id}-status" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0">
+                    <span class="print-fill" data-role="print-fill"></span>
+                </div>
+                <p class="print-status" id="${id}-status" data-role="print-status" aria-live="polite"></p>
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" data-role="print-cancel">Cancel</button>
+                <button type="button" class="is-primary" data-role="print-confirm">Print</button>
+            </div>
+        </div>
+    </div>`;
 }

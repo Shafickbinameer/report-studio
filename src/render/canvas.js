@@ -24,6 +24,7 @@ import { formatValue } from '../engine/format.js';
 import { cellHighlight } from '../engine/highlight.js';
 import { wrapLines, measureText, fontString, LINE_HEIGHT_RATIO } from '../engine/text-metrics.js';
 import { columnWidths, CELL_PADDING } from '../engine/measure.js';
+import { pageIndexes, pacer, throwIfAborted } from './pages.js';
 
 
 /**
@@ -72,9 +73,20 @@ const ORDER = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFoot
  * @param {boolean} [options.waitForFonts] ask document.fonts for every face the
  *   page uses first (default true, where there is a document.fonts)
  * @param {object} [options.theme] colours for what report.css leaves to variables
- * @returns {Promise<HTMLCanvasElement|OffscreenCanvas>}
+ * @param {number[]|string} [options.pages] several pages rather than one - page
+ *   numbers as printed (1-based), or a range such as "1-3, 5" - each on a canvas
+ *   of its own; the promise then resolves to the array of them, in order
+ * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
+ *   told as each picture loads (phase 'images') and as each page is drawn ('pages')
+ * @param {AbortSignal} [options.signal] cancels between pictures and pages; the
+ *   promise then rejects with an AbortError
+ * @returns {Promise<HTMLCanvasElement|OffscreenCanvas|Array<HTMLCanvasElement|OffscreenCanvas>>}
  */
 export async function renderToCanvas(report, options = {}) {
+    if (options.pages !== undefined && options.pages !== null) return renderPages(report, options);
+
+    throwIfAborted(options.signal);
+
     const index = options.page ?? 0;
     const page = pageAt(report, index);
 
@@ -89,23 +101,76 @@ export async function renderToCanvas(report, options = {}) {
     const load = options.loadImage ?? loadImage;
     const images = new Map();
 
-    await Promise.all([...pageImageSources(page)].map(async (src) => {
+    const sources = [...pageImageSources(page)];
+    const progress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    let fetched = 0;
+
+    await Promise.all(sources.map(async (src) => {
         try {
             const picture = await load(src);
             if (picture) images.set(src, picture);
         } catch {
             /** a picture that will not load prints as an empty frame, as it does in HTML */
         }
+
+        progress?.({ done: ++fetched, total: sources.length, phase: 'images' });
     }));
 
+    throwIfAborted(options.signal);
+
     if (options.waitForFonts !== false) await loadFonts(pageFonts(page));
+
+    throwIfAborted(options.signal);
 
     const ctx = canvas.getContext('2d');
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     drawPage(ctx, report, index, { images, theme: options.theme });
 
+    progress?.({ done: 1, total: 1, phase: 'pages' });
+
     return canvas;
+}
+
+
+/**
+ * renderToCanvas with `pages`: each page drawn on a canvas of its own.
+ *
+ * A canvas each, rather than one long strip, because a strip of a long report
+ * is taller than any browser will make a canvas - and a canvas a page is what a
+ * printer that takes a bitmap per sheet, or a row of thumbnails, wants anyway.
+ * They are all held at once, so for hundreds of pages at print resolution draw
+ * them one at a time with `page`, or let reportToPDF do it.
+ */
+async function renderPages(report, options) {
+    if (options.canvas) {
+        throw new TypeError(
+            'renderToCanvas draws several pages onto canvases of its own: pass `canvas` with `page`, not with `pages`.');
+    }
+
+    if (options.page !== undefined) {
+        throw new TypeError('renderToCanvas takes `page` for one page or `pages` for several, not both.');
+    }
+
+    if (!Array.isArray(report?.pages)) {
+        throw new TypeError('renderToCanvas takes a buildPages result: it has no `pages` array.');
+    }
+
+    const which = pageIndexes(report, options.pages);
+    const pace = pacer(options, which.length);
+    const canvases = [];
+
+    pace.check();
+
+    for (const [count, index] of which.entries()) {
+        canvases.push(await renderToCanvas(report, {
+            ...options, pages: undefined, page: index, onProgress: undefined
+        }));
+
+        await pace.step(count + 1);
+    }
+
+    return canvases;
 }
 
 

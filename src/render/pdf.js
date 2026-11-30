@@ -12,6 +12,7 @@ import { PdfContext } from './pdf-context.js';
 import { px } from './items.js';
 import { toPDF, pdfImage } from '../engine/pdf.js';
 import { PdfDocument } from '../engine/pdf-document.js';
+import { pageIndexes, pacer } from './pages.js';
 
 
 /** 2 device pixels per layout pixel is 192 dpi - sharp on paper, light on memory */
@@ -25,27 +26,36 @@ export const PDF_SCALE = 2;
  * @param {object} [options]
  * @param {number} [options.scale] device pixels per page pixel; 300 / 96 for 300 dpi
  * @param {string} [options.title]
- * @param {number[]} [options.pages] which pages, 0-based; all of them by default
+ * @param {number[]|string} [options.pages] which pages, numbered as printed
+ *   (1-based) or a range such as "1-3, 5"; all of them by default. See pages.js
  * @param {object} [options.theme] as renderToCanvas takes it
  * @param {(src: string) => Promise<CanvasImageSource|null>} [options.loadImage]
+ * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
+ *   told after each page: `done` of `total`, phase 'pages'
+ * @param {AbortSignal} [options.signal] cancels between pages; rejects with an AbortError
  * @returns {Promise<Uint8Array>}
  */
 export async function reportToPDF(report, options = {}) {
     const scale = Number(options.scale) > 0 ? Number(options.scale) : PDF_SCALE;
-    const which = options.pages ?? report.pages.map((_, n) => n);
+    const which = pageIndexes(report, options.pages);
+    const pace = pacer(options, which.length);
 
     const pages = [];
     let canvas;
 
-    for (const index of which) {
+    pace.check();
+
+    for (const [count, index] of which.entries()) {
         /** one canvas, redrawn per page, so only one page of pixels is alive */
         canvas = await renderToCanvas(report, {
             page: index, scale, canvas,
-            theme: options.theme, loadImage: options.loadImage
+            theme: options.theme, loadImage: options.loadImage, signal: options.signal
         });
 
         /** compressed straight away, so these pixels are not held while the next page draws */
         pages.push({ width: report.page.width, height: report.page.height, image: await pdfImage(canvasImage(canvas)) });
+
+        await pace.step(count + 1);
     }
 
     return toPDF(pages, { title: options.title });
@@ -85,10 +95,14 @@ const MAX_PICTURE = 2400;
  * @param {object} report a buildPages result
  * @param {object} [options]
  * @param {string} [options.title]
- * @param {number[]} [options.pages] which pages, 0-based; all of them by default
+ * @param {number[]|string} [options.pages] which pages, numbered as printed
+ *   (1-based) or a range such as "1-3, 5"; all of them by default. See pages.js
  * @param {object} [options.theme] as renderToCanvas takes it
  * @param {(src: string) => Promise<CanvasImageSource|null>} [options.loadImage]
  * @param {boolean} [options.waitForFonts] see renderToCanvas
+ * @param {(progress: {done: number, total: number, phase: string}) => void} [options.onProgress]
+ *   told after each page: `done` of `total`, phase 'pages'
+ * @param {AbortSignal} [options.signal] cancels between pages; rejects with an AbortError
  * @returns {Promise<Uint8Array>}
  */
 export async function reportToVectorPDF(report, options = {}) {
@@ -96,7 +110,8 @@ export async function reportToVectorPDF(report, options = {}) {
         throw new TypeError('reportToVectorPDF takes a buildPages result: it has no `pages` array.');
     }
 
-    const which = options.pages ?? report.pages.map((_, n) => n);
+    const which = pageIndexes(report, options.pages);
+    const pace = pacer(options, which.length);
     const load = options.loadImage ?? loadImage;
 
     const width = px(report.page?.width);
@@ -107,6 +122,8 @@ export async function reportToVectorPDF(report, options = {}) {
     /** src -> the loaded picture, and the picture -> its name in the PDF; both for the whole document */
     const images = new Map();
     const pictures = new Map();
+
+    pace.check();
 
     for (const [count, index] of which.entries()) {
         const page = report.pages[index];
@@ -134,8 +151,8 @@ export async function reportToVectorPDF(report, options = {}) {
         drawPage(ctx, report, index, { images: loaded(images), theme: options.theme });
         doc.page(width, height, ctx.content());
 
-        /** a long report gives the page a moment to breathe now and then */
-        if (count % 25 === 24) await pause();
+        /** progress, a breath now and then so the page can paint it, and a cancel heard */
+        await pace.step(count + 1);
     }
 
     return doc.save();
@@ -208,9 +225,4 @@ function createCanvas(width, height) {
 
     if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height);
     return null;
-}
-
-
-function pause() {
-    return new Promise(resolve => setTimeout(resolve, 0));
 }
