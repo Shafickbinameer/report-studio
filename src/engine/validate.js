@@ -607,13 +607,20 @@ function validateBox(item, where, issues) {
     for (const key of ['borderWidth', 'radius']) {
         const value = style[key];
 
-        /** a radius of nothing is a square corner, so zero is allowed there */
-        const floor = key === 'radius' ? 0 : 1;
+        /**
+         * A radius of nothing is a square corner, so zero is allowed there. A
+         * border only has to be more than nothing: 0.5 is the hairline a
+         * printed form is ruled with, and a table already took it.
+         */
+        const zeroAllowed = key === 'radius';
+        const ok = typeof value === 'number' && Number.isFinite(value)
+            && (zeroAllowed ? value >= 0 : value > 0);
 
-        if (value != null && !(typeof value === 'number' && value >= floor)) {
+        if (value != null && !ok) {
             issues.push(
                 `${where}.style.${key} must be a number of pixels` +
-                (floor ? ' greater than zero' : ' of zero or more'));
+                (zeroAllowed ? ' of zero or more' : ' greater than zero, such as 0.5 or 1') +
+                ` - it is ${JSON.stringify(value)}`);
         }
     }
 }

@@ -16,7 +16,7 @@ import { measure } from '../src/engine/measure.js';
 import { resolve } from '../src/engine/resolve.js';
 import { render } from '../src/render/render.js';
 import { items } from '../src/render/items.js';
-import { layout, box, text, band, rows, run } from './helpers/layout.js';
+import { layout, box, text, band, rows, run, runWithoutGroup } from './helpers/layout.js';
 
 beforeEach(() => {
     vi.spyOn(console, 'debug').mockImplementation(() => { });
@@ -61,6 +61,19 @@ describe('a box is a layout the engine accepts', () => {
             expect(issues, String(borderWidth)).toHaveLength(1);
             expect(issues[0]).toMatch(/borderWidth must be a number/);
         }
+    });
+
+    /** issue #10: a hairline border, the same as a table's grid already took */
+    it('takes a fractional border width', () => {
+        for (const borderWidth of [0.25, 0.5, 1.5]) {
+            expect(validateLayout(withBox(box('b1', { borderWidth }))), String(borderWidth))
+                .toEqual([]);
+        }
+    });
+
+    it('draws a half-pixel border at half a pixel', () => {
+        const html = render(runWithoutGroup(withBox(box('b1', { borderWidth: 0.5 })), {}));
+        expect(html).toContain('0.5px solid');
     });
 
     /** a corner of nothing is a square corner, which is a real answer */

@@ -486,7 +486,7 @@ function input(id, bind, field, value) {
             return `<input type="number" id="${id}" ${bind}
                 value="${esc(value ?? '')}"
                 ${field.min != null ? `min="${field.min}"` : ''}
-                ${field.max != null ? `max="${field.max}"` : ''} step="1"
+                ${field.max != null ? `max="${field.max}"` : ''} step="${field.step ?? 1}"
                 ${field.disabled ? 'disabled' : ''}>`;
     }
 }
@@ -1092,8 +1092,11 @@ export function attachPanel({
                 panel.classList.add('is-scrubbing');
             }
 
-            const step = e.shiftKey ? 10 : 1;
-            const next = Math.min(max, Math.max(min, start + Math.round(dx / 2) * step));
+            /** a box that moves in quarter pixels scrubs in them too */
+            const unit = Number(box.step) > 0 ? Number(box.step) : 1;
+            const step = (e.shiftKey ? 10 : 1) * unit;
+            const raw = start + Math.round(dx / 2) * step;
+            const next = Math.min(max, Math.max(min, Math.round(raw * 1e4) / 1e4));
 
             if (String(next) === box.value) return;
 

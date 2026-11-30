@@ -95,6 +95,13 @@ const RULE_STYLES = [...LINE_STYLES, { label: 'None', value: 'none' }];
  *          Numbers and colours always do; a choice or a text box asks, when
  *          what it holds is short enough to read at half the width
  */
+/**
+ * The thinnest rule the rail offers, and the step its width boxes move by: a
+ * quarter pixel, so 0.5 - the hairline a printed form is ruled with - is two
+ * steps from it rather than out of reach below a minimum of 1.
+ */
+const HAIRLINE = 0.25;
+
 const num = (key, label, extra = {}) =>
     ({ key, label, type: 'number', ...extra });
 
@@ -169,7 +176,7 @@ export function fieldsFor(item) {
                         key: 'style.borderStyle', label: 'Style', type: 'choice',
                         options: RULE_STYLES, half: true
                     },
-                    num('style.borderWidth', 'Width', { min: 1 }),
+                    num('style.borderWidth', 'Width', { min: HAIRLINE, step: HAIRLINE }),
                     { key: 'style.borderColor', label: 'Colour', type: 'color' },
                     num('style.radius', 'Corner', { min: 0 })
                 ]
@@ -222,7 +229,7 @@ export function fieldsFor(item) {
                         key: 'orientation', label: 'Runs', type: 'choice',
                         options: ORIENTATIONS, half: true, segmented: true
                     },
-                    num('style.thickness', 'Thickness', { min: 1 }),
+                    num('style.thickness', 'Thickness', { min: HAIRLINE, step: HAIRLINE }),
                     {
                         key: 'style.lineStyle', label: 'Style', type: 'choice',
                         options: LINE_STYLES, half: true
@@ -289,7 +296,8 @@ export function fieldsFor(item) {
                         options: RULE_STYLES, half: true
                     },
                     num('style.borderWidth', 'Border width', {
-                        min: 1,
+                        min: HAIRLINE,
+                        step: HAIRLINE,
                         /**
                          * A rule taller than half a row makes the cell grow, and
                          * a table that outgrows headerHeight + rows x rowHeight
