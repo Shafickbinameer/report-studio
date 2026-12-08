@@ -176,6 +176,66 @@ export async function reportToVectorPDF(report, options = {}) {
 }
 
 
+/**
+ * Any drawing as a vector PDF: pages of one size, each drawn by a function
+ * handed a canvas 2D context. It is for pages that are not one built page
+ * each - labels laid out on a sticker sheet, several built pages to a sheet,
+ * each moved and scaled into its cell - and draw them with drawPage.
+ *
+ * The context does what drawPage needs, plus translate and scale (see
+ * PdfContext). Pictures need not be listed beforehand: a page that draws one
+ * not yet in the file is drawn again once it has been embedded.
+ *
+ * @param {object} drawing
+ * @param {number} drawing.width the page in layout pixels (96 to the inch)
+ * @param {number} drawing.height
+ * @param {number} drawing.pageCount
+ * @param {(ctx: CanvasRenderingContext2D, n: number) => void} drawing.draw draws page n
+ * @param {object} [options]
+ * @param {string} [options.title]
+ * @param {number[]} [options.pages] which pages, 0-based; all of them by default
+ * @param {(done: number, total: number) => void} [options.onProgress]
+ * @returns {Promise<Uint8Array>}
+ */
+export async function drawingToVectorPDF(drawing, options = {}) {
+    const { width, height, pageCount, draw } = drawing ?? {};
+    if (!(width > 0 && height > 0) || typeof draw !== 'function') {
+        throw new TypeError('drawingToVectorPDF takes { width, height, pageCount, draw(ctx, n) }.');
+    }
+
+    const which = options.pages ?? Array.from({ length: Math.max(0, pageCount | 0) }, (_, n) => n);
+    const doc = new PdfDocument({ title: options.title });
+
+    /** each picture -> its name in the file, or null when it could not be embedded */
+    const pictures = new Map();
+
+    const record = (index) => {
+        const missing = new Set();
+        const ctx = new PdfContext(doc, { width, height }, { pictures, missing });
+        draw(ctx, index);
+        return { ctx, missing };
+    };
+
+    for (const [count, index] of which.entries()) {
+        let { ctx, missing } = record(index);
+
+        if (missing.size) {
+            for (const picture of missing) {
+                pictures.set(picture, await embedPicture(doc, picture, picture.currentSrc || picture.src || ''));
+            }
+            ({ ctx } = record(index));
+        }
+
+        doc.page(width, height, ctx.content());
+        options.onProgress?.(count + 1, which.length);
+
+        if (count % 25 === 24) await pause();
+    }
+
+    return doc.save();
+}
+
+
 function loaded(images) {
     const map = new Map();
     for (const [src, picture] of images) if (picture) map.set(src, picture);

@@ -572,6 +572,23 @@ export function reportToVectorPDF(
     options?: VectorPDFOptions & RenderControl
 ): Promise<Uint8Array>;
 
+/**
+ * any drawing as a vector PDF: pages of one size, each drawn by `draw` on a
+ * canvas-like context that records PDF. For pages that are not one built page
+ * each, such as labels laid out on a sticker sheet with drawPage, translate
+ * and scale. Pictures drawn are embedded as they are met
+ */
+export function drawingToVectorPDF(
+    drawing: {
+        /** layout pixels, 96 to the inch */
+        width: number;
+        height: number;
+        pageCount: number;
+        draw(ctx: CanvasRenderingContext2D, page: number): void;
+    },
+    options?: { title?: string; pages?: number[]; onProgress?(done: number, total: number): void }
+): Promise<Uint8Array>;
+
 /** a canvas's pixels as toPDF takes them */
 export function canvasImage(canvas: HTMLCanvasElement | OffscreenCanvas): { width: number; height: number; data: Uint8ClampedArray };
 
