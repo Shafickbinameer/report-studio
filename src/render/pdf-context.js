@@ -8,9 +8,11 @@
  * recorded.
  *
  * Only what drawPage calls is here: paths, rectangles, clipping, the CSS
- * colours, dashes, text and pictures, with save and restore around them. No
- * transforms - drawPage never sets one; the page's own (pixels to points, and
- * PDF's upward y turned down) is applied once at the top of the page.
+ * colours, dashes, text and pictures, with save and restore around them. The
+ * page's own transform (pixels to points, and PDF's upward y turned down) is
+ * applied once at the top of the page. drawPage never sets another, but a
+ * caller placing several pages on one sheet does - translate and scale, as
+ * a sticker sheet moves each label into its cell - so those two are here too.
  *
  * Text is set in the PDF's built-in Helvetica, Times or Courier where the font
  * asks for one of those and every character is one they have (WinAnsi: Latin
@@ -118,6 +120,9 @@ export class PdfContext {
      *   TrueType fonts to write text in (see readFaces)
      * @param {Shaper} [options.shaper] glyphs for a text in a font, for the
      *   scripts simpleShape cannot do
+     * @param {Set<object>} [options.missing] collects each picture drawn
+     *   that `pictures` has no name for, so a caller can embed it and draw
+     *   the page again
      */
     constructor(doc, { width, height }, options = {}) {
         this.doc = doc;
@@ -126,6 +131,7 @@ export class PdfContext {
         this.canvas = { width, height };
 
         this.pictures = options.pictures ?? new Map();
+        this.missing = options.missing ?? null;
         this.textScale = Number(options.textScale) > 0 ? Number(options.textScale) : TEXT_RASTER_SCALE;
 
         this.faces = readFaces(options.fonts);
@@ -177,6 +183,23 @@ export class PdfContext {
         this.state = saved.state;
         this.pdf = saved.pdf;
         this.ops.push('Q');
+    }
+
+    /**
+     * Moves what is drawn next, as a canvas's translate does. Like a canvas,
+     * the move is undone by restore. Call it between paths, not inside one:
+     * a canvas moves each point as it is added, a PDF the whole path when it
+     * is painted.
+     */
+    translate(x, y) {
+        if (!x && !y) return;
+        this.ops.push(`1 0 0 1 ${n(x)} ${n(y)} cm`);
+    }
+
+    /** sizes what is drawn next, as a canvas's scale does; see translate */
+    scale(x, y = x) {
+        if (x === 1 && y === 1) return;
+        this.ops.push(`${n(x)} 0 0 ${n(y)} 0 0 cm`);
     }
 
     get fillStyle() { return this.state.fill.css; }
@@ -684,7 +707,10 @@ export class PdfContext {
      */
     drawImage(picture, ...args) {
         const name = this.pictures.get(picture);
-        if (!name) return;
+        if (!name) {
+            if (picture && this.missing && !this.pictures.has(picture)) this.missing.add(picture);
+            return;
+        }
 
         const iw = picture.naturalWidth || picture.videoWidth || picture.width || 0;
         const ih = picture.naturalHeight || picture.videoHeight || picture.height || 0;
