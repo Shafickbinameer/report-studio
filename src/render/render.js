@@ -6,7 +6,7 @@
  * items.js, because the designer canvas needs that half and none of this one.
  */
 
-import { items, esc, px } from './items.js';
+import { items, esc, px, pageBackground, hasBackgroundBox, imageOpacity, imageSrc } from './items.js';
 import { pageIndexes } from './pages.js';
 
 
@@ -69,9 +69,30 @@ export function render(json, options = {}) {
 export function renderPage(p, pageConf) {
     return `
                 <section id="page-${esc(p.pageNO)}" class="page"  style="height:${px(pageConf.height)}px; width:${px(pageConf.width)}px; ${padding(pageConf.margin)};position:relative">
-                    ${page(p, pageConf)}
+                    ${backgroundHtml(pageConf)}${page(p, pageConf)}
                 </section>
                 `;
+}
+
+
+/**
+ * The page background, across the padding the margins are drawn as. It comes
+ * first and every band after it is positioned, so the bands paint over it.
+ */
+function backgroundHtml(pageConf) {
+    const bg = pageBackground(pageConf);
+    if (!bg) return '';
+    const opacity = imageOpacity(bg);
+    if (opacity === 0) return '';
+    const style = `object-fit:${bg.fit}${opacity < 1 ? `;opacity:${opacity}` : ''};pointer-events:none`;
+    if (!hasBackgroundBox(pageConf.background)) {
+        return `<img class="page-background" src="${esc(imageSrc(bg.src))}" alt="" draggable="false" ` +
+            `style="position:absolute;inset:0;width:100%;height:100%;${style}">`;
+    }
+    /* a background with a box of its own sits in a sheet-sized frame that hides what passes the sheet's edge */
+    return '<div class="page-background-frame" style="position:absolute;inset:0;overflow:hidden;pointer-events:none">' +
+        `<img class="page-background" src="${esc(imageSrc(bg.src))}" alt="" draggable="false" ` +
+        `style="position:absolute;left:${px(bg.x)}px;top:${px(bg.y)}px;width:${px(bg.w)}px;height:${px(bg.h)}px;${style}"></div>`;
 }
 
 

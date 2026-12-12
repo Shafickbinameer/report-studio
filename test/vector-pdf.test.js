@@ -160,6 +160,24 @@ describe('PdfContext', () => {
         expect(ascii(await doc.save())).toContain('/G1 << /Type /ExtGState /ca 0.5 >>');
     });
 
+    it('fades what it draws by globalAlpha, which save and restore keep, as a canvas does', async () => {
+        const { doc, ctx } = context();
+
+        ctx.globalAlpha = 2;
+        ctx.globalAlpha = Number.NaN;
+        expect(ctx.globalAlpha).toBe(1);
+
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = 'rgba(0, 0, 255, 0.5)';
+        ctx.fillRect(0, 0, 10, 10);
+        ctx.restore();
+        expect(ctx.globalAlpha).toBe(1);
+
+        doc.page(100, 200, ctx.content());
+        expect(ascii(await doc.save())).toContain('/ca 0.25');
+    });
+
     it('strokes with the width, the dash and the cap it was given', () => {
         const { ctx } = context();
 
@@ -433,6 +451,19 @@ describe('drawingToVectorPDF', () => {
         expect(ascii(pdf).match(/\/ColorSpace \/DeviceRGB/g)).toHaveLength(1);
         for (const page of pages) expect(page).toMatch(/\/Im1 Do/);
         expect(onProgress).toHaveBeenLastCalledWith(3, 3);
+    });
+
+    it('draws a picture as solid as globalAlpha says', async () => {
+        vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+        const picture = { width: 4, height: 2 };
+
+        const pdf = await drawingToVectorPDF({
+            width: 100, height: 100, pageCount: 1,
+            draw(ctx) { ctx.globalAlpha = 0.4; ctx.drawImage(picture, 0, 0, 40, 20); }
+        });
+
+        expect(ascii(pdf)).toContain('/ca 0.4');
+        expect((await pageContents(pdf))[0]).toMatch(/\/G\d+ gs[\s\S]*\/Im1 Do/);
     });
 
     it('leaves out a picture it cannot embed, without trying it on every page', async () => {

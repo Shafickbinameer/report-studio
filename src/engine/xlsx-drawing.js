@@ -171,8 +171,9 @@ export function fitImage(fit, box, natural) {
 /**
  * A sheet's drawing part.
  *
- * @param {object[]} anchors each { col, colOff, row, rowOff, cx, cy, shape } -
- *   offsets and size in pixels, and a shape from picture(), box() or rule()
+ * @param {object[]} anchors each { col, colOff, row, rowOff, cx, cy, shape, rot } -
+ *   offsets and size in pixels, a shape from picture(), box() or rule(), and
+ *   the degrees it is turned clockwise about its middle (0 or unset for none)
  * @returns {string} xl/drawings/drawingN.xml
  */
 export function drawingXml(anchors) {
@@ -182,7 +183,7 @@ export function drawingXml(anchors) {
             `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${emu(a.colOff)}</xdr:colOff>` +
             `<xdr:row>${a.row}</xdr:row><xdr:rowOff>${emu(a.rowOff)}</xdr:rowOff></xdr:from>` +
             `<xdr:ext cx="${emu(a.cx)}" cy="${emu(a.cy)}"/>` +
-            a.shape(id, emu(a.cx), emu(a.cy)) +
+            turned(a.shape(id, emu(a.cx), emu(a.cy)), a.rot) +
             '<xdr:clientData/>' +
             '</xdr:oneCellAnchor>';
     }).join('');
@@ -206,14 +207,16 @@ export function drawingRels(media) {
 
 /**
  * A picture.
- * @param {{rId: string, alt?: string, crop?: object|null}} picture
+ * @param {{rId: string, alt?: string, crop?: object|null, opacity?: number}} picture opacity 0 to 1
  */
-export function picture({ rId, alt = '', crop = null }) {
+export function picture({ rId, alt = '', crop = null, opacity = 1 }) {
     return (id, cx, cy) => '<xdr:pic>' +
         `<xdr:nvPicPr><xdr:cNvPr id="${id}" name="Picture ${id - 1}" descr="${escapeAttr(alt)}"/>` +
         '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>' +
         '<xdr:blipFill>' +
-        `<a:blip r:embed="${rId}"/>` +
+        (opacity < 1
+            ? `<a:blip r:embed="${rId}"><a:alphaModFix amt="${Math.round(opacity * 100000)}"/></a:blip>`
+            : `<a:blip r:embed="${rId}"/>`) +
         (crop ? `<a:srcRect l="${crop.l}" t="${crop.t}" r="${crop.r}" b="${crop.b}"/>` : '') +
         '<a:stretch><a:fillRect/></a:stretch>' +
         '</xdr:blipFill>' +
@@ -294,6 +297,13 @@ function lineXml(p) {
 /** an ARGB colour as a solid DrawingML fill; DrawingML takes RGB without the alpha */
 function solid(argbColor) {
     return `<a:solidFill><a:srgbClr val="${argbColor.slice(-6)}"/></a:solidFill>`;
+}
+
+
+/** a shape turned about its middle: DrawingML counts the angle in 60000ths of a degree, clockwise */
+function turned(xml, deg) {
+    const rot = Math.round((Number(deg) || 0) * 60000);
+    return rot ? xml.replace('<a:xfrm>', `<a:xfrm rot="${rot}">`) : xml;
 }
 
 

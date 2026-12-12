@@ -70,6 +70,7 @@ export {
 } from './engine/index.js';
 
 export { render } from './render/render.js';
+export { itemRotation } from './render/items.js';
 
 /**
  * The same pages drawn onto a canvas instead of into markup - for a printer

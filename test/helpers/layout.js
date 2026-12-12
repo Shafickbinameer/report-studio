@@ -78,9 +78,9 @@ export function box(id, {
  * data (`field`). Either, both or neither.
  */
 export function image(id, {
-    x = 0, y = 0, w = 160, h = 80, src = null, field = null, fit = 'contain', alt = ''
+    x = 0, y = 0, w = 160, h = 80, src = null, field = null, fit = 'contain', alt = '', opacity
 } = {}) {
-    return { id, type: 'image', x, y, w, h, src, field, fit, alt };
+    return { id, type: 'image', x, y, w, h, src, field, fit, alt, ...(opacity === undefined ? {} : { opacity }) };
 }
 
 

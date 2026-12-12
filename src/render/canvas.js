@@ -19,7 +19,7 @@
  * printer or at 2x for a sharp thumbnail from the same page.
  */
 
-import { px, imageSrc, IMAGE_FITS, LINE_STYLES, RULE_STYLES, maxRuleWidth, fragmentBands } from './items.js';
+import { px, imageSrc, imageOpacity, itemRotation, pageBackground, IMAGE_FITS, LINE_STYLES, RULE_STYLES, maxRuleWidth, fragmentBands } from './items.js';
 import { formatValue } from '../engine/format.js';
 import { cellHighlight } from '../engine/highlight.js';
 import { wrapLines, measureText, fontString, LINE_HEIGHT_RATIO } from '../engine/text-metrics.js';
@@ -101,7 +101,7 @@ export async function renderToCanvas(report, options = {}) {
     const load = options.loadImage ?? loadImage;
     const images = new Map();
 
-    const sources = [...pageImageSources(page)];
+    const sources = [...pageImageSources(page, report.page)];
     const progress = typeof options.onProgress === 'function' ? options.onProgress : null;
     let fetched = 0;
 
@@ -216,6 +216,10 @@ export function drawPage(ctx, report, index = 0, options = {}) {
         ctx.fillRect(0, 0, width, height);
     }
 
+    /** the page background, across the margins, under everything */
+    const background = pageBackground(conf);
+    if (background) image(env, background, 0, 0);
+
     const rank = (type) => {
         const i = ORDER.indexOf(type);
         return i === -1 ? ORDER.length : i;
@@ -252,10 +256,15 @@ export function drawPage(ctx, report, index = 0, options = {}) {
  * Every picture address a page will draw, so they can be loaded before it is.
  * Group bands inside a table are bands too, and may hold a logo.
  * @param {object} page one entry of a buildPages result's `pages`
+ * @param {object} [pageConf] the layout's page block (`report.page`), whose
+ *   background picture every page draws too
  * @returns {Set<string>}
  */
-export function pageImageSources(page) {
+export function pageImageSources(page, pageConf) {
     const found = new Set();
+
+    const background = pageBackground(pageConf);
+    if (background) found.add(imageSrc(background.src));
 
     const visit = (list) => {
         for (const item of list ?? []) {
@@ -329,6 +338,16 @@ function itemImageSrc(item) {
  */
 function drawItems(env, list, ox, oy, padX) {
     for (const item of list ?? []) {
+        const turn = itemRotation(item);
+        if (turn) {
+            /** about the middle of its box, as the HTML's transform-origin turns it */
+            const cx = ox + px(item.x) + px(item.w) / 2;
+            const cy = oy + px(item.y) + px(item.h) / 2;
+            env.ctx.save();
+            env.ctx.translate(cx, cy);
+            env.ctx.rotate(turn * Math.PI / 180);
+            env.ctx.translate(-cx, -cy);
+        }
         switch (item?.type) {
             case 'text': text(env, item, ox, oy, padX); break;
             case 'table': table(env, item, ox, oy); break;
@@ -338,6 +357,7 @@ function drawItems(env, list, ox, oy, padX) {
             default:
                 console.warn(`Unknown item type "${item?.type}"; it is not drawn.`);
         }
+        if (turn) env.ctx.restore();
     }
 }
 
@@ -476,6 +496,9 @@ function image(env, i, ox, oy) {
     const picture = env.images.get(itemImageSrc(i));
     if (!picture) return;
 
+    const opacity = imageOpacity(i);
+    if (opacity === 0) return;
+
     const { ctx } = env;
     const x = ox + px(i.x);
     const y = oy + px(i.y);
@@ -500,6 +523,7 @@ function image(env, i, ox, oy) {
     }
 
     ctx.save();
+    if (opacity < 1) ctx.globalAlpha = opacity;
     ctx.beginPath();
     ctx.rect(x, y, w, h);
     ctx.clip();

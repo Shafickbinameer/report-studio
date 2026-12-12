@@ -720,6 +720,12 @@ number prints in the item's format; a yes/no test prints `Yes` or `No`.
 **A calculated column** can give text too:
 `"expression": "if({qty} >= 10, \"Bulk\", \"Single\")"`.
 
+**Turn an item.** Give a text, picture, box or line a `rotation` in degrees,
+clockwise about its middle: `"rotation": 90` runs a text up the side of a
+tag. Its `x`, `y`, `w` and `h` stay the box before it is turned. The PDF,
+the canvas and the HTML turn it alike; Excel turns pictures, boxes and lines,
+but its text sits in cells, which stay level. A table is never turned.
+
 **Show an item only when…** Give any item a `visibleWhen`:
 
 ```json
@@ -862,6 +868,19 @@ buildPages(layout, {
 If an image has both, the data wins, so a stored picture works as a default
 that your data can replace per customer. *Fit* controls how the picture sits in
 its box: `contain` (fit inside), `cover` (fill and crop) or `fill` (stretch).
+`"opacity"` fades the picture, from `0` (invisible) to `1` (solid, the default),
+for a watermark behind the text; it applies on screen, in print, in the PDF
+and in Excel.
+
+For one picture across the whole sheet, use the page background instead of an
+image item: `"page": { ..., "background": { "src": "...", "fit": "cover", "opacity": 0.3 } }`.
+It covers the margins too, sits under everything else, and repeats on every
+page. `fit` is `cover` (the default), `contain` or `fill`; `opacity` works as
+above. It is drawn on screen, in print and in the PDF; the Excel export leaves
+it out. Give it `x`, `y`, `w` and `h` (all four, measured from the sheet's
+top-left corner, not the margin) to place it in a box of its own instead of
+across the sheet; `fit` then applies inside that box, and any part past the
+sheet's edge is not drawn.
 
 Image URLs may be `http:`, `https:`, `blob:`, relative paths, or `data:` URIs
 for PNG, JPEG, GIF, WebP, AVIF and BMP. Anything else, including `javascript:`

@@ -23,7 +23,28 @@ import { cellHighlight } from '../engine/highlight.js';
 
 
 /** items are placed against the band box, which the caller has made relative */
-export const position = (p) => `position:absolute;top:${px(p?.y)}px;left:${px(p?.x)}px;`;
+/**
+ * How far an item is turned, in degrees clockwise about its middle: above
+ * -180 up to 180, 0 for none. `rotation` may say any number; a whole turn more or less is
+ * the same turn. A table is never turned - it grows down the page as its rows
+ * come, and a turned one would have no top to grow from.
+ * @param {object} item
+ * @returns {number}
+ */
+export function itemRotation(item) {
+    const deg = Number(item?.rotation);
+    if (!Number.isFinite(deg) || item?.type === 'table') return 0;
+    const turn = ((deg % 360) + 540) % 360 - 180;
+    if (Math.abs(turn) < 1e-9) return 0;
+    return turn === -180 ? 180 : turn;
+}
+
+/** where an item sits, and - turned - how far, about its middle as every renderer turns it */
+export const position = (p) => {
+    const turn = itemRotation(p);
+    return `position:absolute;top:${px(p?.y)}px;left:${px(p?.x)}px;` +
+        (turn ? `transform:rotate(${turn}deg);transform-origin:50% 50%;` : '');
+};
 
 
 /**
@@ -205,6 +226,43 @@ function box(i) {
 export const IMAGE_FITS = ['contain', 'cover', 'fill'];
 
 /**
+ * The layout's page background, `page.background`, as an image item that
+ * covers the whole sheet - margins too - or null when there is none. Every
+ * renderer draws it first, under everything else, on every page.
+ *
+ * With a box (`x`, `y`, `w`, `h`, measured from the sheet's top-left corner,
+ * not the margin) the picture fills that box instead of the sheet, and any
+ * part of it past the sheet's edge is not drawn.
+ * @param {object} pageConf the layout's page block
+ */
+export function pageBackground(pageConf) {
+    const bg = pageConf?.background;
+    if (!bg || typeof bg !== 'object' || !imageSrc(bg.src)) return null;
+    const boxed = hasBackgroundBox(bg);
+    return {
+        type: 'image',
+        x: boxed ? bg.x : 0, y: boxed ? bg.y : 0,
+        w: boxed ? bg.w : pageConf.width, h: boxed ? bg.h : pageConf.height,
+        src: bg.src, fit: IMAGE_FITS.includes(bg.fit) ? bg.fit : 'cover', opacity: bg.opacity
+    };
+}
+
+/** whether a page background has a box of its own: four finite numbers, with some width and height */
+export function hasBackgroundBox(bg) {
+    const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+    return Boolean(bg) && finite(bg.x) && finite(bg.y) && finite(bg.w) && finite(bg.h) && bg.w > 0 && bg.h > 0;
+}
+
+/**
+ * How solid an image item's picture is drawn, from 0 (not at all) to 1: its
+ * `opacity`, held to that range, or 1 when it has none or it is not a number.
+ */
+export function imageOpacity(item) {
+    const value = item?.opacity;
+    return typeof value === 'number' && Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 1;
+}
+
+/**
  * The raster formats a `data:` URI may carry.
  *
  * SVG is left out on purpose. As an <img> it cannot run script, but it is also
@@ -270,12 +328,13 @@ function image(i) {
     const built = Object.prototype.hasOwnProperty.call(i, 'resolvedSrc');
     const src = imageSrc(built ? i.resolvedSrc : i.src);
     const fit = IMAGE_FITS.includes(i.fit) ? i.fit : 'contain';
+    const opacity = imageOpacity(i);
 
     let inner = '';
 
     if (src) {
         inner = `<img src="${esc(src)}" alt="${esc(i.alt ?? '')}" ` +
-            `style="object-fit:${fit}" draggable="false">`;
+            `style="object-fit:${fit}${opacity < 1 ? `;opacity:${opacity}` : ''}" draggable="false">`;
     } else if (!built) {
         const field = typeof i.field === 'string' ? i.field.trim() : '';
         inner = `<span class="image-empty">${field ? esc(`{${field}}`) : 'Image'}</span>`;
