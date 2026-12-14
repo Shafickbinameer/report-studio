@@ -48,6 +48,17 @@ describe('an image is a layout the engine accepts', () => {
         expect(validateLayout(withImage({ id: 'i1', type: 'image' }))).toEqual([]);
     });
 
+    it('takes an opacity from 0 to 1, and refuses one outside that', () => {
+        for (const opacity of [0, 0.35, 1]) {
+            expect(validateLayout(withImage(image('i1', { opacity }))), String(opacity)).toEqual([]);
+        }
+        for (const opacity of [-0.1, 1.5, '0.5']) {
+            const issues = validateLayout(withImage(image('i1', { opacity })));
+            expect(issues, String(opacity)).toHaveLength(1);
+            expect(issues[0]).toMatch(/opacity must be a number from 0/);
+        }
+    });
+
     it('takes every fit there is', () => {
         for (const fit of ['contain', 'cover', 'fill']) {
             expect(validateLayout(withImage(image('i1', { fit }))), fit).toEqual([]);
@@ -178,6 +189,12 @@ describe('drawing an image', () => {
         expect(drawn(image('i1', { src: PNG, fit: 'cover' }))).toContain('object-fit:cover');
         expect(drawn({ id: 'i1', type: 'image', w: 10, h: 10, src: PNG }))
             .toContain('object-fit:contain');
+    });
+
+    it('fades the picture by its opacity, and leaves a solid one alone', () => {
+        expect(drawn(image('i1', { src: PNG, opacity: 0.4 }))).toContain('object-fit:contain;opacity:0.4"');
+        expect(drawn(image('i1', { src: PNG, opacity: 1 }))).not.toContain('opacity:');
+        expect(drawn(image('i1', { src: PNG }))).not.toContain('opacity:');
     });
 
     it('carries the description as alt text, escaped', () => {

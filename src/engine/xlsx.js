@@ -42,7 +42,7 @@ import {
     box, decodeDataUri, drawingRels, drawingXml, fitImage, pen, picture, rule, sniffImage,
     DRAWING_CONTENT_TYPE, IMAGE_TYPES, REL_DRAWING
 } from './xlsx-drawing.js';
-import { imageSrc } from '../render/items.js';
+import { imageSrc, imageOpacity, itemRotation } from '../render/items.js';
 import { zip } from './zip.js';
 import { excelNumberFormat, excelValue } from './format.js';
 import { cellHighlight } from './highlight.js';
@@ -673,8 +673,8 @@ function drawGraphics(graphics, rows, grid, images) {
             const { anchor } = place(g.page, g.x + fit.x, g.y + fit.y, fit.w, fit.h);
 
             anchors.push({
-                ...anchor, cx: fit.w, cy: fit.h,
-                shape: picture({ rId: embedded.rId, alt: g.item.alt, crop: fit.crop })
+                ...anchor, cx: fit.w, cy: fit.h, rot: itemRotation(g.item),
+                shape: picture({ rId: embedded.rId, alt: g.item.alt, crop: fit.crop, opacity: imageOpacity(g.item) })
             });
             continue;
         }
@@ -697,6 +697,7 @@ function drawGraphics(graphics, rows, grid, images) {
                 ...at.anchor,
                 cx: vertical ? 0 : at.sheet.x2 - at.sheet.x1,
                 cy: vertical ? at.sheet.y2 - at.sheet.y1 : 0,
+                rot: itemRotation(g.item),
                 shape: rule(linePen)
             });
             continue;
@@ -725,7 +726,7 @@ function drawGraphics(graphics, rows, grid, images) {
             const h = Math.max(0, shape.sheet.y2 - shape.sheet.y1);
 
             anchors.push({
-                ...shape.anchor, cx: w, cy: h,
+                ...shape.anchor, cx: w, cy: h, rot: itemRotation(g.item),
                 shape: box({
                     fill: behindText ? null : fill,
                     outline,

@@ -179,3 +179,7 @@ reports/
 # the mobile and desktop apps - their own git repo (report-studio-app), which
 # uses this engine from source two folders up
 /app/
+
+# Local only: Claude Code worktrees and Windows shortcuts
+.claude/worktrees/
+*.lnk

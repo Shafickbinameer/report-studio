@@ -394,6 +394,9 @@ export interface RenderControl {
  */
 export function render(paginated: PaginatedReport, options?: { pages?: PageSelection }): string;
 
+/** how far an item is turned: its `rotation` as -180 to 180 degrees clockwise, 0 for none or for a table */
+export function itemRotation(item: { type?: string; rotation?: unknown }): number;
+
 /** colours for what report.css leaves to its variables; a canvas has no stylesheet */
 export interface CanvasTheme {
     /** the paper; null leaves the canvas transparent. Default '#ffffff' */

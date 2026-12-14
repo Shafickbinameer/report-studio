@@ -145,7 +145,7 @@ export async function reportToVectorPDF(report, options = {}) {
     for (const [count, index] of which.entries()) {
         const page = report.pages[index];
 
-        for (const src of pageImageSources(page)) {
+        for (const src of pageImageSources(page, report.page)) {
             if (images.has(src)) continue;
 
             let picture = null;

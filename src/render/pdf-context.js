@@ -12,7 +12,8 @@
  * page's own transform (pixels to points, and PDF's upward y turned down) is
  * applied once at the top of the page. drawPage never sets another, but a
  * caller placing several pages on one sheet does - translate and scale, as
- * a sticker sheet moves each label into its cell - so those two are here too.
+ * a sticker sheet moves each label into its cell - so those two are here too,
+ * and rotate, which drawPage calls for an item turned by its `rotation`.
  *
  * Text is set in the PDF's built-in Helvetica, Times or Courier where the font
  * asks for one of those and every character is one they have (WinAnsi: Latin
@@ -149,7 +150,8 @@ export class PdfContext {
             dash: [],
             font: parseFont(SAFE_FONT),
             textAlign: 'start',
-            textBaseline: 'alphabetic'
+            textBaseline: 'alphabetic',
+            globalAlpha: 1
         };
 
         /** what the PDF's graphics state has been told - set only when it differs */
@@ -196,6 +198,19 @@ export class PdfContext {
         this.ops.push(`1 0 0 1 ${n(x)} ${n(y)} cm`);
     }
 
+    /**
+     * Turns what is drawn next by `angle` radians, clockwise on the page, as a
+     * canvas's rotate does - y runs down here too, so the canvas's matrix is
+     * the PDF's. A turned item is drawn this way; see translate.
+     */
+    rotate(angle) {
+        const a = Number(angle);
+        if (!a || !Number.isFinite(a)) return;
+        const cos = Math.cos(a), sin = Math.sin(a);
+        const f = (v) => (Math.abs(v) < 1e-9 ? 0 : Math.round(v * 1e6) / 1e6);
+        this.ops.push(`${f(cos)} ${f(sin)} ${f(-sin)} ${f(cos)} 0 0 cm`);
+    }
+
     /** sizes what is drawn next, as a canvas's scale does; see translate */
     scale(x, y = x) {
         if (x === 1 && y === 1) return;
@@ -206,6 +221,13 @@ export class PdfContext {
     set fillStyle(value) {
         const rgba = parseColor(value);
         if (rgba) this.state.fill = { css: String(value), rgba };
+    }
+
+    /** how solid everything drawn next is, 0 to 1; like a canvas, a value outside that is ignored */
+    get globalAlpha() { return this.state.globalAlpha; }
+    set globalAlpha(value) {
+        const alpha = Number(value);
+        if (Number.isFinite(alpha) && alpha >= 0 && alpha <= 1) this.state.globalAlpha = alpha;
     }
 
     get strokeStyle() { return this.state.stroke.css; }
@@ -669,7 +691,7 @@ export class PdfContext {
         const x = left - shot.left;
         const top = baseline - shot.ascent;
 
-        this.setAlpha('ca', this.state.fill.rgba[3]);
+        this.setAlpha('ca', this.state.fill.rgba[3] * this.state.globalAlpha);
         this.ops.push(`q ${n(shot.width)} 0 0 ${n(-shot.height)} ${n(x)} ${n(top + shot.height)} cm /${shot.name} Do Q`);
     }
 
@@ -732,7 +754,7 @@ export class PdfContext {
 
         if (!(dw > 0 && dh > 0)) return;
 
-        this.setAlpha('ca', 1);
+        this.setAlpha('ca', this.state.globalAlpha);
 
         if (!source) {
             this.ops.push(`q ${n(dw)} 0 0 ${n(-dh)} ${n(dx)} ${n(dy + dh)} cm /${name} Do Q`);
@@ -760,7 +782,7 @@ export class PdfContext {
             this.ops.push(`${color} rg`);
             this.pdf.fill = color;
         }
-        this.setAlpha('ca', a);
+        this.setAlpha('ca', a * this.state.globalAlpha);
     }
 
     setStroke() {
@@ -771,7 +793,7 @@ export class PdfContext {
             this.ops.push(`${color} RG`);
             this.pdf.stroke = color;
         }
-        this.setAlpha('CA', a);
+        this.setAlpha('CA', a * this.state.globalAlpha);
 
         const w = this.state.lineWidth;
         if (this.pdf.w !== w) {

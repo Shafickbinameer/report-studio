@@ -483,6 +483,37 @@ function validatePage(page, issues) {
     }
 
     validateMarginSwitches(page, issues);
+    validatePageBackground(page.background, issues);
+}
+
+
+/** `page.background`: a picture across the whole sheet, behind everything */
+function validatePageBackground(bg, issues) {
+    if (bg == null) return;
+    if (typeof bg !== 'object' || Array.isArray(bg)) {
+        issues.push('layout.page.background must be an object such as { "src": "data:image/png;base64,..." }, or null');
+        return;
+    }
+    if (typeof bg.src !== 'string' || bg.src.trim() === '') {
+        issues.push('layout.page.background.src must be the picture\'s address or data: URL');
+    }
+    if (bg.fit != null && !IMAGE_FITS.includes(bg.fit)) {
+        issues.push(`layout.page.background.fit "${bg.fit}" is not one of: ${IMAGE_FITS.join(', ')}`);
+    }
+    if (bg.opacity != null && !(typeof bg.opacity === 'number' && bg.opacity >= 0 && bg.opacity <= 1)) {
+        issues.push('layout.page.background.opacity must be a number from 0 (invisible) to 1 (solid)');
+    }
+    /* a box is all four or none; x and y may be negative, a picture partly off the sheet */
+    const box = ['x', 'y', 'w', 'h'].filter(k => bg[k] != null);
+    if (box.length) {
+        if (box.length < 4) {
+            issues.push('layout.page.background needs all of x, y, w and h to have a box of its own, or none of them to fill the sheet');
+        }
+        for (const k of box) {
+            if (!(typeof bg[k] === 'number' && Number.isFinite(bg[k]))) issues.push(`layout.page.background.${k} must be a number`);
+            else if ((k === 'w' || k === 'h') && bg[k] <= 0) issues.push(`layout.page.background.${k} must be more than 0`);
+        }
+    }
 }
 
 
@@ -540,6 +571,10 @@ function validateItem(item, where, issues) {
 
     if (item.layer != null && !Number.isFinite(item.layer)) {
         issues.push(`${where}.layer must be a number`);
+    }
+
+    if (item.rotation != null && !Number.isFinite(item.rotation)) {
+        issues.push(`${where}.rotation must be a number of degrees`);
     }
 
     validateCondition(item.visibleWhen, `${where}.visibleWhen`, issues);
@@ -937,6 +972,11 @@ function validateImage(item, where, issues) {
 
     if (item.alt != null && typeof item.alt !== 'string') {
         issues.push(`${where}.alt must be a string`);
+    }
+
+    if (item.opacity != null
+        && !(typeof item.opacity === 'number' && item.opacity >= 0 && item.opacity <= 1)) {
+        issues.push(`${where}.opacity must be a number from 0 (invisible) to 1 (solid)`);
     }
 }
 

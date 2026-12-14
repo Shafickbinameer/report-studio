@@ -884,6 +884,15 @@ describe('toXLSX - drawings', () => {
         expect(pic.getElementsByTagName('xdr:cNvPr')[0].getAttribute('descr')).toBe('Acme logo');
     });
 
+    it('fades a picture by its opacity, and leaves a solid one alone', () => {
+        const faded = unzip(toXLSX(drawn([image('logo', { src: pngUri(fakePng(20, 20)), w: 40, h: 40, opacity: 0.35 })]).pages));
+        const fix = xml(faded.get('xl/drawings/drawing1.xml')).getElementsByTagName('a:alphaModFix')[0];
+        expect(fix.getAttribute('amt')).toBe('35000');
+
+        const solid = unzip(toXLSX(drawn([image('logo', { src: pngUri(fakePng(20, 20)), w: 40, h: 40 })]).pages));
+        expect(solid.get('xl/drawings/drawing1.xml')).not.toContain('alphaModFix');
+    });
+
     it('letterboxes a contained picture as the page does', () => {
         const files = unzip(toXLSX(drawn([
             image('logo', { src: pngUri(fakePng(200, 100)), w: 70, h: 60, fit: 'contain' })

@@ -118,7 +118,30 @@ export interface PageSetup {
     marginOff?: Partial<Margin>;
     /** the designer's lock: a value typed into one side is written to all four */
     marginLinked?: boolean;
+    /**
+     * A picture across the whole sheet, margins too, under everything else,
+     * on every page. PDF, canvas and HTML draw it; the Excel export leaves it out.
+     */
+    background?: PageBackground | null;
     [key: string]: unknown;
+}
+
+export interface PageBackground {
+    /** the picture: an https address or a data: URL */
+    src: string;
+    /** how it fills the sheet; 'cover' (the default) fills it and trims the overflow */
+    fit?: 'contain' | 'cover' | 'fill';
+    /** from 0 (invisible) to 1 (solid, the default) */
+    opacity?: number;
+    /**
+     * A box of its own, from the sheet's top-left corner (not the margin):
+     * all four or none. Without one the picture fills the whole sheet.
+     * What passes the sheet's edge is not drawn.
+     */
+    x?: number;
+    y?: number;
+    w?: number;
+    h?: number;
 }
 
 export interface TextStyle {
@@ -146,6 +169,11 @@ interface ItemBase {
      * first - a higher layer covers a lower one. Unset counts as 0.
      */
     layer?: number;
+    /**
+     * Degrees the item is turned clockwise about its middle; 0 or unset for
+     * none. A table is never turned.
+     */
+    rotation?: number;
     /**
      * Drawn only when this holds - an expression over the report's data, such
      * as `header.withAddress` or `count() > 0` (in a group band, over the
@@ -274,6 +302,8 @@ export interface ImageItem extends ItemBase {
     field?: string | null;
     fit?: ImageFit;
     alt?: string;
+    /** how solid the picture is drawn, from 0 (invisible) to 1 (solid, the default) */
+    opacity?: number;
 }
 
 export type ReportItem = TextItem | TableItem | LineItem | BoxItem | ImageItem;

@@ -21,7 +21,7 @@ afterEach(() => vi.restoreAllMocks());
  */
 function recorder() {
     const log = [];
-    let state = { fillStyle: '#000000', strokeStyle: '#000000', font: '10px sans-serif', lineWidth: 1, dash: [], textAlign: 'start' };
+    let state = { fillStyle: '#000000', strokeStyle: '#000000', font: '10px sans-serif', lineWidth: 1, dash: [], textAlign: 'start', globalAlpha: 1 };
     const stack = [];
     let path = [];
 
@@ -41,12 +41,12 @@ function recorder() {
         stroke() { log.push({ op: 'stroke', path: [...path], strokeStyle: state.strokeStyle, lineWidth: state.lineWidth, dash: state.dash }); },
         fillRect(x, y, w, h) { log.push({ op: 'fillRect', rect: [x, y, w, h], fillStyle: state.fillStyle }); },
         fillText(text, x, y) { log.push({ op: 'fillText', text, x, y, font: state.font, fillStyle: state.fillStyle, align: state.textAlign }); },
-        drawImage(img, x, y, w, h) { log.push({ op: 'drawImage', img, rect: [x, y, w, h] }); },
+        drawImage(img, x, y, w, h) { log.push({ op: 'drawImage', img, rect: [x, y, w, h], alpha: state.globalAlpha }); },
         setLineDash(d) { state.dash = d; },
         measureText(t) { return { width: String(t).length * 6 }; }
     };
 
-    for (const key of ['fillStyle', 'strokeStyle', 'font', 'lineWidth', 'textAlign']) {
+    for (const key of ['fillStyle', 'strokeStyle', 'font', 'lineWidth', 'textAlign', 'globalAlpha']) {
         Object.defineProperty(ctx, key, {
             get: () => state[key],
             set: (v) => {
@@ -234,6 +234,22 @@ describe('drawPage - boxes, lines and pictures', () => {
         drawPage(ctx, plain([imageItem('i', { w: 100, h: 100, src })]), 0, { images: new Map([[src, picture]]) });
 
         expect(ops(ctx, 'drawImage')[0].rect).toEqual([MARGIN, MARGIN + 25, 100, 50]);
+    });
+
+    it('fades a picture by its opacity, only while drawing it', () => {
+        const src = 'data:image/png;base64,AAAA';
+        const picture = { naturalWidth: 100, naturalHeight: 100 };
+
+        const ctx = recorder();
+        drawPage(ctx, plain([
+            imageItem('i', { w: 100, h: 100, src, opacity: 0.3 }),
+            imageItem('j', { y: 120, w: 100, h: 100, src }),
+            imageItem('k', { y: 240, w: 100, h: 100, src, opacity: 0 })
+        ]), 0, { images: new Map([[src, picture]]) });
+
+        /** the invisible one is not drawn at all */
+        expect(ops(ctx, 'drawImage').map(d => d.alpha)).toEqual([0.3, 1]);
+        expect(ctx.globalAlpha).toBe(1);
     });
 
     it('covers when asked, and skips a picture it does not have', () => {
