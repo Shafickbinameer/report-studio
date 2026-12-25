@@ -726,6 +726,15 @@ tag. Its `x`, `y`, `w` and `h` stay the box before it is turned. The PDF,
 the canvas and the HTML turn it alike; Excel turns pictures, boxes and lines,
 but its text sits in cells, which stay level. A table is never turned.
 
+**In front or behind.** Give items a `layer`: a higher one covers a lower one.
+By default a layer only counts inside its own band, and the bands are drawn
+one after another - page header, report header, detail, report footer, page
+footer - so nothing in the report header can cover the detail's table. Set
+`"page": { ..., "stacking": "page" }` and layers count across the whole page
+instead: a picture in the report header with a higher layer than the table is
+drawn over it. Items on the same layer keep the band-by-band order. The PDF,
+the canvas and the HTML stack alike.
+
 **Show an item only when…** Give any item a `visibleWhen`:
 
 ```json

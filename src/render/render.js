@@ -6,7 +6,7 @@
  * items.js, because the designer canvas needs that half and none of this one.
  */
 
-import { items, esc, px, pageBackground, hasBackgroundBox, imageOpacity, imageSrc } from './items.js';
+import { items, esc, px, pageBackground, hasBackgroundBox, imageOpacity, imageSrc, bandsInOrder, stacksByPage, stackedItems, STACK } from './items.js';
 import { pageIndexes } from './pages.js';
 
 
@@ -20,9 +20,6 @@ import { pageIndexes } from './pages.js';
  */
 const padding = (m) => `padding-top:${px(m?.top)}px;padding-left:${px(m?.left)}px;` +
     `padding-bottom:${px(m?.bottom)}px;padding-right:${px(m?.right)}px;`
-
-/** display order */
-const order = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFooter'];
 
 
 /**
@@ -102,14 +99,17 @@ function page(page, pageConf) {
      * reads, and render has no business reordering it in place.
      * A band type render does not know about sorts to the end, not the front.
      */
-    const rank = (type) => {
-        const i = order.indexOf(type);
-        return i === -1 ? order.length : i;
-    };
+    let sortedPage = bandsInOrder(page.bands);
 
-    const sortedPage = [...page.bands].sort(
-        ({ type: a }, { type: b }) => rank(a) - rank(b)
-    );
+    /**
+     * Stacked by page, each item gets a z-index from its place among all of
+     * them. The bands are positioned without one, so they make no stacking
+     * context of their own and the items' z-indexes compete across bands.
+     */
+    if (stacksByPage(pageConf)) {
+        const z = new Map(stackedItems(sortedPage).map(({ item }, n) => [item, n + 1]));
+        sortedPage = sortedPage.map(band => ({ ...band, items: (band.items ?? []).map(item => ({ ...item, [STACK]: z.get(item) })) }));
+    }
 
     let pageHtmlStr = [];
 

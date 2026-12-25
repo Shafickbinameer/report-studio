@@ -19,7 +19,7 @@
  * printer or at 2x for a sharp thumbnail from the same page.
  */
 
-import { px, imageSrc, imageOpacity, itemRotation, pageBackground, IMAGE_FITS, LINE_STYLES, RULE_STYLES, maxRuleWidth, fragmentBands } from './items.js';
+import { px, imageSrc, imageOpacity, itemRotation, pageBackground, bandsInOrder, stacksByPage, stackedItems, IMAGE_FITS, LINE_STYLES, RULE_STYLES, maxRuleWidth, fragmentBands } from './items.js';
 import { formatValue } from '../engine/format.js';
 import { cellHighlight } from '../engine/highlight.js';
 import { wrapLines, measureText, fontString, LINE_HEIGHT_RATIO } from '../engine/text-metrics.js';
@@ -48,9 +48,6 @@ const CELL_FAMILY = 'Helvetica, Arial, sans-serif';
 
 /** the font every assignment starts from, so an invalid one never inherits the last item's */
 const SAFE_FONT = '12px sans-serif';
-
-/** the order render.js draws bands in; a type it does not know goes last */
-const ORDER = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFooter'];
 
 
 /**
@@ -220,12 +217,7 @@ export function drawPage(ctx, report, index = 0, options = {}) {
     const background = pageBackground(conf);
     if (background) image(env, background, 0, 0);
 
-    const rank = (type) => {
-        const i = ORDER.indexOf(type);
-        return i === -1 ? ORDER.length : i;
-    };
-
-    const bands = [...(page.bands ?? [])].sort((a, b) => rank(a.type) - rank(b.type));
+    const bands = bandsInOrder(page.bands);
 
     /**
      * A band the engine anchored sits at its zone's top, inside the margins.
@@ -233,19 +225,24 @@ export function drawPage(ctx, report, index = 0, options = {}) {
      * flowed, which is what render.js falls back to as well.
      */
     let flowTop = px(margin.top);
+    const tops = new Map();
 
     for (const band of bands) {
         const bandHeight = Math.max(band.zoneHeight ?? 0, band.measuredHeight ?? 0);
-        let top;
 
         if (Number.isFinite(band.top)) {
-            top = px(band.top) + px(margin.top);
+            tops.set(band, px(band.top) + px(margin.top));
         } else {
-            top = flowTop;
+            tops.set(band, flowTop);
             flowTop += bandHeight;
         }
+    }
 
-        drawItems(env, band.items, px(margin.left), top, 0);
+    if (stacksByPage(conf)) {
+        /** one at a time, by layer across the whole page, each from its own band's top */
+        for (const { band, item } of stackedItems(bands)) drawItems(env, [item], px(margin.left), tops.get(band), 0);
+    } else {
+        for (const band of bands) drawItems(env, band.items, px(margin.left), tops.get(band), 0);
     }
 
     ctx.restore();

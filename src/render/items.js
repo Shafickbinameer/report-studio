@@ -39,12 +39,55 @@ export function itemRotation(item) {
     return turn === -180 ? 180 : turn;
 }
 
+/**
+ * Where an item stands among every item on its page, when the layout stacks
+ * by page (see stackedItems). The HTML renderer puts it on a copy of the item
+ * as a z-index; a symbol, so it never turns up in a layout or its JSON.
+ */
+export const STACK = Symbol('stack');
+
 /** where an item sits, and - turned - how far, about its middle as every renderer turns it */
 export const position = (p) => {
     const turn = itemRotation(p);
+    const z = p?.[STACK];
     return `position:absolute;top:${px(p?.y)}px;left:${px(p?.x)}px;` +
-        (turn ? `transform:rotate(${turn}deg);transform-origin:50% 50%;` : '');
+        (turn ? `transform:rotate(${turn}deg);transform-origin:50% 50%;` : '') +
+        (Number.isFinite(z) ? `z-index:${z};` : '');
 };
+
+
+/** the order the parts of a page are drawn in, back to front; a type not here goes last */
+export const BAND_ORDER = ['pageHeader', 'reportHeader', 'detail', 'reportFooter', 'pageFooter'];
+
+/** a page's bands in the order they are drawn, as a new list */
+export function bandsInOrder(bands) {
+    const rank = (type) => {
+        const i = BAND_ORDER.indexOf(type);
+        return i === -1 ? BAND_ORDER.length : i;
+    };
+    return [...(bands ?? [])].sort((a, b) => rank(a.type) - rank(b.type));
+}
+
+/** `page.stacking: 'page'`: an item's layer counts across the whole page, not only in its band */
+export const stacksByPage = (pageConf) => pageConf?.stacking === 'page';
+
+/**
+ * Every item of a page in the order it is drawn when the layout stacks by
+ * page: by `layer`, lowest first, so a picture in the top part can cover the
+ * items table under it. Items on the same layer (0 when unset) keep the order
+ * they would have had anyway - band by band, and in each band as built.
+ *
+ * @param {object[]} bands the page's bands, already in BAND_ORDER
+ * @returns {{ band: object, item: object }[]}
+ */
+export function stackedItems(bands) {
+    const layerOf = (item) => (Number.isFinite(item?.layer) ? item.layer : 0);
+    return bands
+        .flatMap(band => (band.items ?? []).map(item => ({ band, item })))
+        .map((entry, n) => ({ ...entry, n }))
+        .sort((a, b) => layerOf(a.item) - layerOf(b.item) || a.n - b.n)
+        .map(({ band, item }) => ({ band, item }));
+}
 
 
 /**

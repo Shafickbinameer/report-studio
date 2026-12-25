@@ -123,6 +123,14 @@ export interface PageSetup {
      * on every page. PDF, canvas and HTML draw it; the Excel export leaves it out.
      */
     background?: PageBackground | null;
+    /**
+     * How items' `layer`s count. 'band' (the default): only against the
+     * other items in the same band, and the bands are drawn one after another
+     * - page header, report header, detail, report footer, page footer.
+     * 'page': against every item on the page, so a picture in the report
+     * header can be brought in front of the detail's table.
+     */
+    stacking?: 'band' | 'page';
     [key: string]: unknown;
 }
 
@@ -166,7 +174,8 @@ interface ItemBase {
     /**
      * Where the item stacks. Items are drawn top to bottom by `y`; in a band
      * where any item has a layer, they are drawn by layer instead, lowest
-     * first - a higher layer covers a lower one. Unset counts as 0.
+     * first - a higher layer covers a lower one. Unset counts as 0. With
+     * `page.stacking: 'page'` layers count across every band of the page.
      */
     layer?: number;
     /**

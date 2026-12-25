@@ -484,7 +484,15 @@ function validatePage(page, issues) {
 
     validateMarginSwitches(page, issues);
     validatePageBackground(page.background, issues);
+
+    if (page.stacking != null && !PAGE_STACKING.includes(page.stacking)) {
+        issues.push(`layout.page.stacking "${page.stacking}" is not one of: ${PAGE_STACKING.join(', ')}`);
+    }
 }
+
+
+/** how items' layers count: inside each band (the default), or across the whole page */
+const PAGE_STACKING = ['band', 'page'];
 
 
 /** `page.background`: a picture across the whole sheet, behind everything */
